@@ -295,7 +295,9 @@ class TestRunner(config: RunConfig = RunConfig()) {
     * value. Both are taken from the WHOLE suite, not the selected cases: a later
     * run (under -C, -c or a filter) may run a consumer whose producer is skipped,
     * and the consumer then reads the producer's stored value, a path into its
-    * `.tmp`. A name is matched exactly or as the last path segment. */
+    * `.tmp`. A name is matched exactly or as the last path segment.
+    * Dependencies resolve only within the consumer's own suite today; if booktest
+    * ever adds cross-suite dependencies, this scan must widen with it. */
   private def hasDependents(name: String, suite: TestSuite): Boolean = {
     def refers(dep: String): Boolean = dep == name || dep.endsWith("/" + name)
     suite.testCases.exists(_.dependencies.exists(refers)) ||
