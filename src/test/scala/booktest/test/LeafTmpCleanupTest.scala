@@ -58,6 +58,19 @@ class LeafTmpResourceCases extends TestSuite {
   }
 }
 
+/** Helper suite: a passing leaf whose `.tmp` cannot be removed (a read-only
+  * subdirectory holds a file, as a lingering writer or open engine might), and a
+  * second case that must still run after it. */
+class LeafTmpUndeletableCases extends TestSuite {
+  def testStuck(t: TestCaseRun): Unit = {
+    val locked = t.tmpDir("locked")
+    os.write.over(locked / "held.txt", "held")
+    os.perms.set(locked, "r-xr-xr-x")
+    t.tln("a passing leaf whose .tmp cannot be removed")
+  }
+  def testAfter(t: TestCaseRun): Unit = t.tln("runs after the stuck case")
+}
+
 /** Meta test: a case's `<case>.tmp/` is removed as soon as it finishes, but only
   * when it passed OK and nothing can read it later; `keepTmp` keeps everything.
   * Gates kept every case's `.tmp` (whole databases) to the end of the run. */
@@ -147,5 +160,25 @@ class LeafTmpCleanupTest extends TestSuite {
     t.tln(s"resourceBase: ${st.getOrElse("-")}, .tmp kept: $kept")
     check(t, "premise: resourceBase passed OK", st.contains(SuccessState.OK))
     check(t, "a case a live resource depends on keeps its .tmp", kept)
+  }
+
+  def testACleanupFailureDoesNotFailTheCase(t: TestCaseRun): Unit = {
+    t.h1("A .tmp that cannot be removed leaves the case OK and the run going")
+    t.tln("Cleanup is housekeeping: if removing the `.tmp` throws, the case keeps its")
+    t.tln("verdict and the next case still runs. The undeletable `.tmp` is just kept.")
+    t.tln()
+    val dir = t.tmpDir("stuck")
+    val locked = tmpOf(dir, "LeafTmpUndeletableCases", "stuck") / "locked"
+    def unlock(): Unit = if (os.exists(locked)) os.perms.set(locked, "rwxr-xr-x")
+    try {
+      new TestRunner(config(dir, accept = true)).runSuite(new LeafTmpUndeletableCases())
+      unlock()
+      val r = new TestRunner(config(dir, accept = false)).runSuite(new LeafTmpUndeletableCases())
+      val st = r.results.map(x => x.testName.split("/").last -> x.successState).toMap
+      t.tln(s"stuck: ${st.getOrElse("stuck", "-")}, after: ${st.getOrElse("after", "not run")}")
+      check(t, "premise: the .tmp really could not be removed", os.exists(locked))
+      check(t, "the case whose cleanup failed is still OK", st.get("stuck").contains(SuccessState.OK))
+      check(t, "the next case still ran and passed", st.get("after").contains(SuccessState.OK))
+    } finally unlock()
   }
 }

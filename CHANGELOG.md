@@ -16,6 +16,9 @@ A case's `.tmp` is now removed right after it finishes when all of these hold:
   consumer then reads the producer's stored value, often a path into its `.tmp`;
 - `--keep-tmp` (or `BOOKTEST_KEEP_TMP=1`) is not set.
 
+If the `.tmp` cannot be removed (a lingering writer, an open engine), it is kept
+with a warning; the case's verdict is unchanged and the run continues.
+
 A case without a suite object (none in the runner today) keeps its `.tmp`. The
 `.tmp/.snapshots` cache of `t.snapshot` goes with it, which costs rerun time only.
 Tested in `test/LeafTmpCleanupTest`, including perturbation runs: with the delete

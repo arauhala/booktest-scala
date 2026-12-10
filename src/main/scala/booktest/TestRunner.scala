@@ -316,7 +316,13 @@ class TestRunner(config: RunConfig = RunConfig()) {
     if (!config.keepTmp && suite != null && result.passed &&
         result.successState == SuccessState.OK && !hasDependents(testCase.name, suite)) {
       val tmp = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName)) / s"${testCase.name}.tmp"
-      if (os.exists(tmp)) os.remove.all(tmp)
+      // Cleanup is housekeeping: a failure (a lingering writer, an open engine)
+      // keeps the .tmp, never changes the verdict, never aborts the run.
+      try { if (os.exists(tmp)) os.remove.all(tmp) }
+      catch {
+        case NonFatal(e) =>
+          config.output.println(s"warning: could not remove $tmp, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
+      }
     }
     result
   }
