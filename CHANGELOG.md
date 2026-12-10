@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### A passing case that nothing depends on drops its `.tmp` as soon as it finishes
+
+Every case's `<case>.tmp/` used to stay until the end of the run, and until the next
+run of that case. A suite that builds a database per case kept all of them, so a
+large run could fill the disk.
+
+A case's `.tmp` is now removed right after it finishes when all of these hold:
+- it passed OK (a DIFF or FAIL keeps it for inspection);
+- no case of its suite declares it as a dependency, and no live resource is built
+  from its value. This checks the WHOLE suite, not the selected cases, because a later
+  `-C`, `-c` or filtered run can run a consumer whose producer is skipped, and the
+  consumer then reads the producer's stored value, often a path into its `.tmp`;
+- `--keep-tmp` (or `BOOKTEST_KEEP_TMP=1`) is not set.
+
+A case without a suite object (none in the runner today) keeps its `.tmp`. The
+`.tmp/.snapshots` cache of `t.snapshot` goes with it, which costs rerun time only.
+Tested in `test/LeafTmpCleanupTest`, including perturbation runs: with the delete
+disabled, the leaf check fails; with the dependents check disabled, the producer,
+consumer and live-resource checks fail.
+
 ## 0.4.15 (2026-09-28)
 
 ### Fix: the scheduler could falsely accuse a run of a circular dependency

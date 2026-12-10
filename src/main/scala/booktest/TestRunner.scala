@@ -46,6 +46,10 @@ case class RunConfig(
   // this, an incomplete key is discovered months later, as a mystery; with it,
   // the same night, as a named case. Intended to run nightly, from scratch.
   verifyCache: Boolean = false,
+  // Keep every case's `<case>.tmp/` after the run. By default a case that passes
+  // OK and that nothing depends on has its `.tmp` removed as soon as it finishes
+  // (see TestRunner.dropLeafTmp). --keep-tmp or BOOKTEST_KEEP_TMP=1 turns that off.
+  keepTmp: Boolean = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0"),
   cacheDir: Option[Path] = None,  // default: <snapshotDir>/_cache entries
   // --trace / BOOKTEST_TRACE=1: also write the structured event log to
   // <outputDir>/.booktest.log. The runner always keeps a bounded
@@ -284,7 +288,36 @@ class TestRunner(config: RunConfig = RunConfig()) {
    * refuses and says how to produce the entry (--require-cache).
    */
   def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite = null): TestResult =
-    withCache(testCase, suiteName)(() => runTestCaseUncached(testCase, suiteName, suite))
+    withCache(testCase, suiteName)(() => dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite)))
+
+  /** Whether anything can read `name`'s `.tmp` after it finishes: a case of the
+    * suite that declares it as a dependency, or a live resource built from its
+    * value. Both are taken from the WHOLE suite, not the selected cases: a later
+    * run (under -C, -c or a filter) may run a consumer whose producer is skipped,
+    * and the consumer then reads the producer's stored value, a path into its
+    * `.tmp`. A name is matched exactly or as the last path segment. */
+  private def hasDependents(name: String, suite: TestSuite): Boolean = {
+    def refers(dep: String): Boolean = dep == name || dep.endsWith("/" + name)
+    suite.testCases.exists(_.dependencies.exists(refers)) ||
+      suite.liveResources.exists(_.deps.exists {
+        case TestDep(ref) => refers(ref.name)
+        case _            => false
+      })
+  }
+
+  /** Remove a finished case's `<case>.tmp/` when nothing will read it: the case
+    * passed OK (a DIFF or FAIL keeps it for inspection), nothing depends on it
+    * (`hasDependents`), and `keepTmp` is off. Without a suite the dependents are
+    * unknown, so the `.tmp` is kept. Before this, every case's `.tmp` (whole
+    * databases, for some suites) stayed to the end of the run and could fill the disk. */
+  private def dropLeafTmp(testCase: TestCase, suiteName: String, suite: TestSuite)(result: TestResult): TestResult = {
+    if (!config.keepTmp && suite != null && result.passed &&
+        result.successState == SuccessState.OK && !hasDependents(testCase.name, suite)) {
+      val tmp = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName)) / s"${testCase.name}.tmp"
+      if (os.exists(tmp)) os.remove.all(tmp)
+    }
+    result
+  }
 
   private def withCache(testCase: TestCase, suiteName: String)(run: () => TestResult): TestResult = {
     if (!config.useCache && !config.requireCache && !config.verifyCache)
@@ -1311,7 +1344,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
                   }
                 try {
                   val result =
-                    withCache(testCase, suiteName)(() => executeTestSilently(testCase, suiteName, suite))
+                    withCache(testCase, suiteName)(() => dropLeafTmp(testCase, suiteName, suite)(executeTestSilently(testCase, suiteName, suite)))
                   report(result)
                 } catch {
                   case NonFatal(rawErr) =>
