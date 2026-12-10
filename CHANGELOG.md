@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.16 (2026-12-10)
 
 ### A passing case that nothing depends on drops its `.tmp` as soon as it finishes
 
