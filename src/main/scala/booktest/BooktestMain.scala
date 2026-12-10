@@ -30,6 +30,7 @@ object BooktestMain {
     var useCache = false
     var requireCache = false
     var verifyCache = false
+    var keepTmp = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0")
     var garbageMode = false  // --garbage: list orphan files
     var cleanMode = false  // --clean: remove orphan files and temp directories
     var rootOverride: Option[String] = None  // --root: package prefix to strip from paths
@@ -61,6 +62,7 @@ object BooktestMain {
         // INPUTS, ever. Same family, which is why they share a letter.
         case "-C" | "--cache" => useCache = true   // consult+write the cache; MISS RUNS THE TEST
         case "--require-cache" => requireCache = true  // MISS FAILS with instructions (CI)
+        case "--keep-tmp" => keepTmp = true          // keep every case's .tmp (default: drop a passing leaf's)
         case "--verify-cache" => verifyCache = true    // run everything; audit what the cache claims
         case "--garbage" => garbageMode = true  // List orphan files in books/
         case "--clean" => cleanMode = true  // Remove orphan files and .tmp directories
@@ -185,6 +187,7 @@ object BooktestMain {
       useCache = useCache,
       requireCache = requireCache,
       verifyCache = verifyCache,
+      keepTmp = keepTmp,
       trace = traceFlag
     )
 

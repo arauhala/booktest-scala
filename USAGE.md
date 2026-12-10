@@ -776,6 +776,7 @@ sbt "Test/runMain booktest.BooktestMain --clean"
 | `-pN` | Parallel execution with N threads |
 | `-c, --continue` | Skip tests that passed in previous run |
 | `-r, --refresh-deps` | Force re-run of transitive dependencies (default: load from `.bin` if present) |
+| `--keep-tmp` | Keep every case's `<case>.tmp/` (default: a case that passed OK and that nothing depends on drops it when it finishes; also `BOOKTEST_KEEP_TMP=1`) |
 | `-S, --recapture` | Force regenerate all snapshots |
 | `-s, --update` | Auto-accept all snapshot changes (DIFF and FAIL) |
 | `-a, --accept` | Auto-accept DIFF tests only (not FAIL) |
