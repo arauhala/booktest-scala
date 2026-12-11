@@ -46,6 +46,9 @@ class TestCaseRun(
   private var expTokens: BufferIterator[String] = _  // Token iterator for current expected line
   private var expLineNumber = 0
   private var expFileExists = false
+  // The whole snapshot, read only when a dropped-output check needs to look ahead.
+  private lazy val expAllLines: IndexedSeq[String] =
+    if (os.exists(snapshotFile)) os.read.lines(snapshotFile) else IndexedSeq.empty
 
   // --- Output file writer ---
   private var outWriter: PrintWriter = _
@@ -125,8 +128,40 @@ class TestCaseRun(
       outWriter.close()
       outWriter = null
     }
+    // Output that disappeared from the END of the book is a difference too:
+    // without this, any number of trailing snapshot lines could vanish silently.
+    reportDroppedLines(until = None)
     // Close snapshot reader
     closeExpReader()
+  }
+
+  /** Flag non-blank snapshot lines that the output skipped: from the cursor up to
+    * the snapshot line `until` (exclusive), or to the end when `until` is None.
+    * Called before a heading's seek and at the end of output. Blank lines are
+    * layout, not content, so they never count. If `until` is not found ahead of
+    * the cursor (the snapshot has its sections in another order), nothing is
+    * flagged here: the seek decides what happens then.
+    *
+    * Without this, a line printed at the end of a section or of the book (often
+    * a final check) could be deleted and the case still passed: the blank info
+    * line written before a heading consumed it as a tolerated info mismatch,
+    * and the heading's seek skipped whatever was left. */
+  private def reportDroppedLines(until: Option[String]): Unit = {
+    if (expLine == null || expLineNumber < 1) return
+    val ahead = expAllLines.drop(expLineNumber - 1)
+    val stop = until match {
+      case Some(target) => ahead.indexWhere(_ == target)
+      case None         => ahead.length
+    }
+    if (stop <= 0) return
+    val dropped = ahead.take(stop).filter(_.trim.nonEmpty)
+    if (dropped.nonEmpty) {
+      _diffs += 1
+      val where = until.fold("at the end of the output")(h => s"before '$h'")
+      val blank = "".padTo(DiffLineWidth, ' ')
+      dropped.foreach(l => diffReportBuffer.append(s"${LightYellow("-")} ${LightYellow(blank)} | ${gray(l)}\n"))
+      diffReportBuffer.append(s"${LightYellow("-")} ${LightYellow(s"${dropped.size} snapshot line(s) missing from the output $where")}\n")
+    }
   }
 
   // --- Snapshot reader methods ---
@@ -1116,6 +1151,9 @@ class TestCaseRun(
 
   private def header(headerText: String): TestCaseRun = {
     ensureStarted()
+    // Before anything consumes a snapshot line: lines the output dropped at the
+    // end of the previous section are a difference, not something to seek past.
+    reportDroppedLines(until = Some(headerText))
     // Add leading newline if there's already content (before seeking)
     if (outputBuffer.nonEmpty) {
       infoFeedToken("\n")

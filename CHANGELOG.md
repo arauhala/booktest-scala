@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Output that disappears at the end of a section or of the book is a DIFF
+
+A snapshot did not notice output that went missing in two places:
+- at the end of the book: the snapshot reader was closed without checking for
+  lines it had not reached, so any number of trailing lines could vanish;
+- at the end of a section: the blank line written before a heading is an info
+  line, so it consumed the missing line as a tolerated info mismatch, and the
+  heading's seek then skipped whatever was left.
+
+So a check printed last in a book or a section could be deleted and the case
+still passed. A line followed by plain text was already caught.
+
+Now the non-blank snapshot lines the output skipped in either place make the case
+DIFF, and the report lists them with a `-` marker and where they went missing.
+Blank lines never count. If a heading is not found ahead of the cursor (sections
+printed in another order), the seek behaves as before.
+
+This can turn a green book red only where output really is missing from it,
+including an info line that stopped being printed at a section's end. Measured
+on a large downstream suite before the change: 0 of 2,921 passing books had a
+section shorter than its snapshot (one gate run, 10 days old).
+
+Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
+section's last two lines before a heading, a line before a blank line, and a
+middle line as a control. The first three passed before this change.
+
 ## 0.4.16 (2026-12-10)
 
 ### A passing case that nothing depends on drops its `.tmp` as soon as it finishes

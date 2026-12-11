@@ -72,6 +72,14 @@ just an info-diff. Tokens are aligned 1:1 with the snapshot stream
 regardless of type, so a length-changing info value does not cascade
 into a diff on neighboring `t.t` content.
 
+**Output that disappears is a DIFF.** If the snapshot has non-blank lines
+that the output skipped, the case is DIFF and the report lists them with a
+`-` marker. This covers lines at the end of the book and lines at the end of
+a section, just before a heading: before 0.4.17, a check printed last in the
+book or in a section could be deleted and the case still passed. Blank lines
+never count. Info lines count too: if an `i`/`iln` line stops being printed
+at the end of a section, the snapshot changed, so re-accept it.
+
 If you do not want timings (or any volatile value) baked into the
 snapshot at all, write them with `println` to the test log instead, or
 use `t.iMsLn`'s sibling helpers and accept the cyan info-diffs as
@@ -430,7 +438,8 @@ fixed (e.g., dictionary iteration), seek the cursor before writing:
 
 ```scala
 def testNonLinearOutput(t: TestCaseRun): Unit = {
-  // Headers automatically seek to a matching line in the snapshot.
+  // Headers automatically seek to a matching line in the snapshot. Non-blank
+  // snapshot lines the seek would skip are reported as a DIFF (since 0.4.17).
   // Use anchor/seek explicitly when content arrives in non-fixed order.
 
   t.anchor("Total: ")           // seek to a line starting with "Total: ", then write the prefix
