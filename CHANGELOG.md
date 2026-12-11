@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+### Output that disappears at the end of a section or of the book is a DIFF
+
+A snapshot did not notice output that went missing in two places:
+- at the end of the book: the snapshot reader was closed without checking for
+  lines it had not reached, so any number of trailing lines could vanish;
+- at the end of a section: the blank line written before a heading is an info
+  line, so it consumed the missing line as a tolerated info mismatch, and the
+  heading's seek then skipped whatever was left.
+
+So a check printed last in a book or a section could be deleted and the case
+still passed. A line followed by plain text was already caught.
+
+Now the non-blank snapshot lines the output skipped in either place make the case
+DIFF, unless another part of the output printed them, and the report lists them
+with a `-` marker and where they went missing. They are judged at the end of the
+test, because a heading's seek wraps around and sections may come in another
+order: a reordered book with nothing missing stays OK, and a section really
+dropped from a reordered book is DIFF. Blank lines never count.
+
+A line written without a newline (`t(...)` / `i(...)`) right before a heading
+still owns its snapshot line, so unchanged output stays OK.
+
+Behaviour changes that can turn a green book red:
+- a varying number of info lines at the end of a section or of the book;
+- a test whose output became empty, against a non-empty snapshot.
+
+Measured on a large downstream suite before the change: 0 of 2,921 passing
+books had a section shorter than its snapshot (one gate run, 10 days old). It
+was a static comparison of snapshots with the run's output, not a run of this
+code.
+
+Known gaps, not addressed here: a tested line replaced by an info line still
+passes, and `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
+
+Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
+section's last two lines before a heading, a line before a blank line, and a
+middle line as a control. The first three passed before this change. Also
+covered: a heading right after a line without a newline, from `t` or `i`, stays
+OK on unchanged output, sections swapped with nothing missing stay OK, and a
+section dropped from a reordered book is DIFF, naming only that section.
+
 ## 0.4.16 (2026-12-10)
 
 ### A passing case that nothing depends on drops its `.tmp` as soon as it finishes

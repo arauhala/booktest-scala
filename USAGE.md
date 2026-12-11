@@ -72,6 +72,29 @@ just an info-diff. Tokens are aligned 1:1 with the snapshot stream
 regardless of type, so a length-changing info value does not cascade
 into a diff on neighboring `t.t` content.
 
+**Output that disappears is a DIFF.** If the snapshot has non-blank lines
+that the output skipped, the case is DIFF and the report lists them with a
+`-` marker. This covers lines at the end of the book and lines at the end of
+a section, just before a heading: before 0.4.17, a check printed last in the
+book or in a section could be deleted and the case still passed. Blank lines
+never count. Two consequences to know:
+
+- **Info lines count too.** A varying number of `i`/`iln` lines at the end of
+  a section or of the book now gives DIFF. Keep such counts fixed, or log
+  them with `println` instead.
+- **Empty output fails.** A test that prints nothing against a non-empty
+  snapshot is DIFF.
+
+Sections may still come in another order than the snapshot's (a heading's
+seek wraps around): lines a heading skips are judged at the end of the test,
+and count as missing only if no other part of the output printed them. A
+section that is really gone is still DIFF when the others are reordered.
+Missing lines are listed at the end of the report, grouped by the heading
+they were skipped before.
+
+Not covered yet: a tested line replaced by an info line still passes, and
+`anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
+
 If you do not want timings (or any volatile value) baked into the
 snapshot at all, write them with `println` to the test log instead, or
 use `t.iMsLn`'s sibling helpers and accept the cyan info-diffs as
@@ -430,7 +453,9 @@ fixed (e.g., dictionary iteration), seek the cursor before writing:
 
 ```scala
 def testNonLinearOutput(t: TestCaseRun): Unit = {
-  // Headers automatically seek to a matching line in the snapshot.
+  // Headers automatically seek to a matching line in the snapshot, so sections
+  // may come in any order. Since 0.4.17, non-blank snapshot lines that no part
+  // of the output printed are reported as a DIFF at the end of the test.
   // Use anchor/seek explicitly when content arrives in non-fixed order.
 
   t.anchor("Total: ")           // seek to a line starting with "Total: ", then write the prefix

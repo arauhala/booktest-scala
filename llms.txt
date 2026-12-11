@@ -80,6 +80,9 @@ Run: `sbt 'Test/runMain booktest.BooktestMain my.MyTests'`. First run writes
 - Token alignment between `t` and `i` is per-token, so a length-changing
   info value (e.g. `"7ms"` vs `"0ms"`) does NOT cascade into a diff on
   neighboring `t` content.
+- Output that disappears is a DIFF: non-blank snapshot lines skipped at the end
+  of the book or before a heading, and not printed anywhere else in the output,
+  are listed with `-` in the report (since 0.4.17). Reordered sections stay OK.
 
 **Failure**:
 - `f(text)` / `fln(text)` — fail content (always marks test failed)
