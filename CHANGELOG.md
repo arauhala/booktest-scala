@@ -15,9 +15,11 @@ So a check printed last in a book or a section could be deleted and the case
 still passed. A line followed by plain text was already caught.
 
 Now the non-blank snapshot lines the output skipped in either place make the case
-DIFF, and the report lists them with a `-` marker and where they went missing.
-Blank lines never count. If a heading is not found ahead of the cursor (sections
-printed in another order), the seek behaves as before.
+DIFF, unless another part of the output printed them, and the report lists them
+with a `-` marker and where they went missing. They are judged at the end of the
+test, because a heading's seek wraps around and sections may come in another
+order: a reordered book with nothing missing stays OK, and a section really
+dropped from a reordered book is DIFF. Blank lines never count.
 
 A line written without a newline (`t(...)` / `i(...)`) right before a heading
 still owns its snapshot line, so unchanged output stays OK.
@@ -31,9 +33,6 @@ books had a section shorter than its snapshot (one gate run, 10 days old). It
 was a static comparison of snapshots with the run's output, not a run of this
 code.
 
-If sections are printed in another order than the snapshot's, the report lists
-the moved lines as missing; such a case was already DIFF.
-
 Known gaps, not addressed here: a tested line replaced by an info line still
 passes, and `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
 
@@ -41,7 +40,8 @@ Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
 section's last two lines before a heading, a line before a blank line, and a
 middle line as a control. The first three passed before this change. Also
 covered: a heading right after a line without a newline, from `t` or `i`, stays
-OK on unchanged output.
+OK on unchanged output, sections swapped with nothing missing stay OK, and a
+section dropped from a reordered book is DIFF, naming only that section.
 
 ## 0.4.16 (2026-12-10)
 

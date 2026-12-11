@@ -49,6 +49,16 @@ class TestCaseRun(
   // The whole snapshot, read only when a dropped-output check needs to look ahead.
   private lazy val expAllLines: IndexedSeq[String] =
     if (os.exists(snapshotFile)) os.read.lines(snapshotFile) else IndexedSeq.empty
+  // Snapshot line numbers (1-based) an output line was committed against.
+  private val consumedLines = scala.collection.mutable.BitSet()
+  // Non-blank snapshot lines a heading's seek skipped, with where it happened.
+  // Only missing if nothing consumes them later (sections may come in another
+  // order: a heading's seek wraps around), so they are judged at end().
+  private val skippedLines = scala.collection.mutable.LinkedHashMap[Int, String]()
+  // Set while the blank separator before a heading is written: it must not count
+  // as consuming the snapshot line under the cursor, or a line dropped at the end
+  // of a section would be consumed by that blank and never reported.
+  private var separatorCommit = false
 
   // --- Output file writer ---
   private var outWriter: PrintWriter = _
@@ -130,39 +140,53 @@ class TestCaseRun(
     }
     // Output that disappeared from the END of the book is a difference too:
     // without this, any number of trailing snapshot lines could vanish silently.
-    reportDroppedLines(until = None)
+    recordSkippedLines(until = None)
+    reportMissingLines()
     // Close snapshot reader
     closeExpReader()
   }
 
-  /** Flag non-blank snapshot lines that the output skipped: from the cursor up to
-    * the snapshot line `until` (exclusive), or to the end when `until` is None.
-    * Called before a heading's seek and at the end of output. Blank lines are
-    * layout, not content, so they never count. If `until` is not found ahead of
-    * the cursor (the snapshot has its sections in another order), nothing is
-    * flagged here: the seek decides what happens then.
+  /** Record the non-blank snapshot lines the output is about to skip: from the
+    * cursor up to the snapshot line `until` (exclusive), or to the end when `until`
+    * is None. Called before a heading's seek and at the end of output. Blank lines
+    * are layout, not content, so they never count. If `until` is not found ahead
+    * of the cursor, the seek wraps around and nothing ahead is skipped.
     *
     * Without this, a line printed at the end of a section or of the book (often
     * a final check) could be deleted and the case still passed: the blank info
     * line written before a heading consumed it as a tolerated info mismatch,
     * and the heading's seek skipped whatever was left. */
-  private def reportDroppedLines(until: Option[String]): Unit = {
+  private def recordSkippedLines(until: Option[String]): Unit = {
     if (expLine == null || expLineNumber < 1) return
     // A partly written output line (t/i without a newline) is still consuming
-    // the current snapshot line, so that line is not missing: start after it.
-    val ahead = expAllLines.drop(if (outLine.nonEmpty) expLineNumber else expLineNumber - 1)
+    // the current snapshot line, so that line is not skipped: start after it.
+    val from = if (outLine.nonEmpty) expLineNumber else expLineNumber - 1  // 0-based index
+    val ahead = expAllLines.drop(from)
     val stop = until match {
       case Some(target) => ahead.indexWhere(_ == target)
       case None         => ahead.length
     }
     if (stop <= 0) return
-    val dropped = ahead.take(stop).filter(_.trim.nonEmpty)
-    if (dropped.nonEmpty) {
+    val where = until.fold("at the end of the output")(h => s"before '$h'")
+    for (i <- 0 until stop) {
+      val lineNo = from + i + 1
+      if (ahead(i).trim.nonEmpty && !consumedLines(lineNo)) skippedLines.getOrElseUpdate(lineNo, where)
+    }
+  }
+
+  /** At the end of output: skipped snapshot lines that no output line consumed
+    * afterwards are missing. One diff for the case, every line listed. */
+  private def reportMissingLines(): Unit = {
+    val missing = skippedLines.filterNot { case (n, _) => consumedLines(n) }
+    if (missing.nonEmpty) {
       _diffs += 1
-      val where = until.fold("at the end of the output")(h => s"before '$h'")
       val blank = "".padTo(DiffLineWidth, ' ')
-      dropped.foreach(l => diffReportBuffer.append(s"${LightYellow("-")} ${LightYellow(blank)} | ${gray(l)}\n"))
-      diffReportBuffer.append(s"${LightYellow("-")} ${LightYellow(s"${dropped.size} snapshot line(s) missing from the output $where")}\n")
+      missing.toSeq.groupBy(_._2).toSeq.sortBy(_._2.map(_._1).min).foreach { case (where, lines) =>
+        lines.sortBy(_._1).foreach { case (n, _) =>
+          diffReportBuffer.append(s"${LightYellow("-")} ${LightYellow(blank)} | ${gray(expAllLines(n - 1))}\n")
+        }
+        diffReportBuffer.append(s"${LightYellow("-")} ${LightYellow(s"${lines.size} snapshot line(s) missing from the output $where")}\n")
+      }
     }
   }
 
@@ -1153,12 +1177,15 @@ class TestCaseRun(
 
   private def header(headerText: String): TestCaseRun = {
     ensureStarted()
-    // Before anything consumes a snapshot line: lines the output dropped at the
-    // end of the previous section are a difference, not something to seek past.
-    reportDroppedLines(until = Some(headerText))
-    // Add leading newline if there's already content (before seeking)
+    // Before anything consumes a snapshot line: lines the output skips at the
+    // end of the previous section are missing unless a later section prints them.
+    recordSkippedLines(until = Some(headerText))
+    // Add leading newline if there's already content (before seeking). When it
+    // ends a partial line, that line consumed its snapshot line; when it is a
+    // blank line of its own, it is only a separator and consumes nothing.
     if (outputBuffer.nonEmpty) {
-      infoFeedToken("\n")
+      separatorCommit = outLine.isEmpty
+      try infoFeedToken("\n") finally separatorCommit = false
     }
     // Seek to matching line in snapshot (non-linear matching like Python booktest)
     seekLine(headerText)
@@ -1350,6 +1377,7 @@ class TestCaseRun(
       outWriter.flush()
     }
     outLine = ""
+    if (expLine != null && !separatorCommit) consumedLines += expLineNumber
     nextExpLine()
     lineNumber += 1
   }

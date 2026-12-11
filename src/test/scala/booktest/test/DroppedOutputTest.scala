@@ -34,6 +34,14 @@ class PartialLineCases extends TestSuite {
   }
 }
 
+/** Helper suite: sections printed in another order than the snapshot's. The
+  * snapshot is always A, B, C, D; `order` is what the code prints. */
+class ReorderCases(order: Seq[String] = Seq("A", "B", "C", "D")) extends TestSuite {
+  def testSections(t: TestCaseRun): Unit = order.foreach { n =>
+    t.h1(n); t.tln(s"[OK] $n check")
+  }
+}
+
 /** Meta test: output that DISAPPEARS is a difference wherever it was in the
   * book. Before, a line at the end of the book, or at the end of a section
   * (just before a heading), could be deleted and the case still passed: so a
@@ -94,6 +102,37 @@ class DroppedOutputTest extends TestSuite {
       t.tln(s"$name: ${r.successState}")
       if (r.successState != SuccessState.OK) t.fail(s"$name: unchanged output gave ${r.successState}")
     }
+  }
+
+  private def reorderRun(t: TestCaseRun, name: String, order: Seq[String]): TestResult = {
+    val dir = t.tmpDir(name)
+    new TestRunner(config(dir, accept = true)).runSuite(new ReorderCases())
+    new TestRunner(config(dir, accept = false)).runSuite(new ReorderCases(order)).results.head
+  }
+
+  def testReorderedSectionsStillPass(t: TestCaseRun): Unit = {
+    t.h1("Sections printed in another order, nothing missing: OK")
+    t.tln("A heading's seek wraps around the snapshot, so sections may come in a")
+    t.tln("different order (hash-map iteration, parallel collections). The lines a seek")
+    t.tln("skips are only missing if no later section prints them.")
+    t.tln()
+    val r = reorderRun(t, "reordered", Seq("B", "A", "C", "D"))
+    t.tln(s"snapshot A, B, C, D; output B, A, C, D: ${r.successState}")
+    if (r.successState != SuccessState.OK) t.fail(s"reordered sections gave ${r.successState}")
+  }
+
+  def testReorderedBookWithADroppedSection(t: TestCaseRun): Unit = {
+    t.h1("Sections reordered AND one dropped: DIFF, naming the dropped section")
+    val r = reorderRun(t, "reordered-dropped", Seq("B", "A", "D"))
+    val report = fansi.Str(r.diff.getOrElse("")).plainText
+    val named = report.contains("[OK] C check")
+    val wrongly = Seq("A", "B", "D").filter(n => report.linesIterator.exists(l => l.startsWith("-") && l.contains(s"[OK] $n check")))
+    t.tln(s"snapshot A, B, C, D; output B, A, D: ${r.successState}")
+    t.tln(s"report names section C's check as missing: $named")
+    t.tln(s"sections wrongly reported missing: ${if (wrongly.isEmpty) "none" else wrongly.mkString(", ")}")
+    if (r.successState != SuccessState.DIFF) t.fail(s"expected DIFF, got ${r.successState}")
+    if (!named) t.fail("the report does not name the dropped section's check")
+    if (wrongly.nonEmpty) t.fail(s"printed sections reported missing: ${wrongly.mkString(", ")}")
   }
 
   def testTrailingLine(t: TestCaseRun): Unit = {

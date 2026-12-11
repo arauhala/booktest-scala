@@ -85,8 +85,12 @@ never count. Two consequences to know:
 - **Empty output fails.** A test that prints nothing against a non-empty
   snapshot is DIFF.
 
-If sections are printed in another order than the snapshot's, the report
-lists the moved lines as missing (such a case was DIFF before too).
+Sections may still come in another order than the snapshot's (a heading's
+seek wraps around): lines a heading skips are judged at the end of the test,
+and count as missing only if no other part of the output printed them. A
+section that is really gone is still DIFF when the others are reordered.
+Missing lines are listed at the end of the report, grouped by the heading
+they were skipped before.
 
 Not covered yet: a tested line replaced by an info line still passes, and
 `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
@@ -449,8 +453,9 @@ fixed (e.g., dictionary iteration), seek the cursor before writing:
 
 ```scala
 def testNonLinearOutput(t: TestCaseRun): Unit = {
-  // Headers automatically seek to a matching line in the snapshot. Non-blank
-  // snapshot lines the seek would skip are reported as a DIFF (since 0.4.17).
+  // Headers automatically seek to a matching line in the snapshot, so sections
+  // may come in any order. Since 0.4.17, non-blank snapshot lines that no part
+  // of the output printed are reported as a DIFF at the end of the test.
   // Use anchor/seek explicitly when content arrives in non-fixed order.
 
   t.anchor("Total: ")           // seek to a line starting with "Total: ", then write the prefix
