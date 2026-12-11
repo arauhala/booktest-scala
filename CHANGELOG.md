@@ -25,7 +25,8 @@ A line written without a newline (`t(...)` / `i(...)`) right before a heading
 still owns its snapshot line, so unchanged output stays OK.
 
 Behaviour changes that can turn a green book red:
-- a varying number of info lines at the end of a section or of the book;
+- fewer info lines than the snapshot has at the end of a section or of the book
+  (extra ones stay OK);
 - a test whose output became empty, against a non-empty snapshot.
 
 Measured on a large downstream suite before the change: 0 of 2,921 passing
@@ -33,15 +34,24 @@ books had a section shorter than its snapshot (one gate run, 10 days old). It
 was a static comparison of snapshots with the run's output, not a run of this
 code.
 
+Reordering has one limit, unchanged by this: the seek wraps around only while
+the cursor is inside the snapshot, so printing the snapshot's last section
+before others is DIFF.
+
 Known gaps, not addressed here: a tested line replaced by an info line still
-passes, and `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
+passes; `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently;
+and extra info lines shift the comparison, so they can make a line dropped
+later, even in another section, count as printed.
 
 Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
 section's last two lines before a heading, a line before a blank line, and a
 middle line as a control. The first three passed before this change. Also
 covered: a heading right after a line without a newline, from `t` or `i`, stays
 OK on unchanged output, sections swapped with nothing missing stay OK, and a
-section dropped from a reordered book is DIFF, naming only that section.
+section dropped from a reordered book is DIFF, naming only that section. A
+section dropped before another section with the same heading is DIFF too (found
+in review before release: the check looked for the heading one line earlier
+than the seek does).
 
 ## 0.4.16 (2026-12-10)
 

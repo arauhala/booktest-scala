@@ -42,6 +42,17 @@ class ReorderCases(order: Seq[String] = Seq("A", "B", "C", "D")) extends TestSui
   }
 }
 
+/** Helper suite: the snapshot has two sections with the same heading; the
+  * second run drops the first of them and adds an info line before it. */
+class DuplicateHeadingCases(dropFirst: Boolean = false) extends TestSuite {
+  def testDuplicateHeading(t: TestCaseRun): Unit = {
+    t.h1("A"); t.tln("a")
+    if (dropFirst) t.iln("extra info")
+    if (!dropFirst) { t.h1("B"); t.tln("[OK] first b") }
+    t.h1("B"); t.tln("second b")
+  }
+}
+
 /** Meta test: output that DISAPPEARS is a difference wherever it was in the
   * book. Before, a line at the end of the book, or at the end of a section
   * (just before a heading), could be deleted and the case still passed: so a
@@ -133,6 +144,33 @@ class DroppedOutputTest extends TestSuite {
     if (r.successState != SuccessState.DIFF) t.fail(s"expected DIFF, got ${r.successState}")
     if (!named) t.fail("the report does not name the dropped section's check")
     if (wrongly.nonEmpty) t.fail(s"printed sections reported missing: ${wrongly.mkString(", ")}")
+  }
+
+  def testDroppedSectionBeforeASameNamedHeading(t: TestCaseRun): Unit = {
+    t.h1("A section dropped before another section with the same heading: DIFF")
+    t.tln("Snapshot A, B, B; output A plus an info line, then B. The info line puts")
+    t.tln("the cursor on the first B heading, which the separator then consumes, so the")
+    t.tln("heading's seek lands on the second B.")
+    t.tln()
+    val dir = t.tmpDir("dup-heading")
+    new TestRunner(config(dir, accept = true)).runSuite(new DuplicateHeadingCases())
+    val r = new TestRunner(config(dir, accept = false)).runSuite(new DuplicateHeadingCases(dropFirst = true)).results.head
+    val named = fansi.Str(r.diff.getOrElse("")).plainText.contains("[OK] first b")
+    t.tln(s"verdict: ${r.successState}")
+    t.tln(s"report names the dropped check: $named")
+    if (r.successState != SuccessState.DIFF) t.fail(s"expected DIFF, got ${r.successState}")
+    if (!named) t.fail("the report does not name the dropped check")
+  }
+
+  def testSnapshotsLastSectionPrintedFirstIsADiff(t: TestCaseRun): Unit = {
+    t.h1("Pinned: printing the snapshot's last section first is DIFF")
+    t.tln("A heading's seek wraps around only while the cursor is inside the snapshot.")
+    t.tln("Once the last section has been printed, the cursor is at the end and later")
+    t.tln("headings cannot be found. Same as before dropped output was checked.")
+    t.tln()
+    val r = reorderRun(t, "last-first", Seq("D", "A", "B", "C"))
+    t.tln(s"snapshot A, B, C, D; output D, A, B, C: ${r.successState}")
+    if (r.successState != SuccessState.DIFF) t.fail(s"expected DIFF, got ${r.successState}")
   }
 
   def testTrailingLine(t: TestCaseRun): Unit = {

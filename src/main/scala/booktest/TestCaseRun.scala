@@ -158,20 +158,26 @@ class TestCaseRun(
     * and the heading's seek skipped whatever was left. */
   private def recordSkippedLines(until: Option[String]): Unit = {
     if (expLine == null || expLineNumber < 1) return
-    // A partly written output line (t/i without a newline) is still consuming
-    // the current snapshot line, so that line is not skipped: start after it.
-    val from = if (outLine.nonEmpty) expLineNumber else expLineNumber - 1  // 0-based index
+    val from = expLineNumber - 1  // 0-based index of the cursor line
     val ahead = expAllLines.drop(from)
+    // Before a heading with output already written, header() commits a separator
+    // against the cursor line and the seek starts on the NEXT line, so look for
+    // the heading from there too. Searching from the cursor itself would stop on
+    // a heading under the cursor while the seek goes on to a later one with the
+    // same text, skipping the lines in between unrecorded.
+    val searchFrom = if (until.isDefined && outputBuffer.nonEmpty) 1 else 0
     val stop = until match {
-      case Some(target) => ahead.indexWhere(_ == target)
-      case None         => ahead.length
+      case Some(target) =>
+        val k = ahead.indexWhere(_ == target, searchFrom)
+        if (k < 0) -1 else k
+      case None => ahead.length
     }
     if (stop <= 0) return
     val where = until.fold("at the end of the output")(h => s"before '$h'")
-    for (i <- 0 until stop) {
-      val lineNo = from + i + 1
-      if (ahead(i).trim.nonEmpty && !consumedLines(lineNo)) skippedLines.getOrElseUpdate(lineNo, where)
-    }
+    // Lines consumed now or later are filtered out in reportMissingLines; a partial
+    // output line's own snapshot line is consumed when the separator commits it.
+    for (i <- 0 until stop if ahead(i).trim.nonEmpty)
+      skippedLines.getOrElseUpdate(from + i + 1, where)
   }
 
   /** At the end of output: skipped snapshot lines that no output line consumed

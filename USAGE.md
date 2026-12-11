@@ -79,21 +79,30 @@ a section, just before a heading: before 0.4.17, a check printed last in the
 book or in a section could be deleted and the case still passed. Blank lines
 never count. Two consequences to know:
 
-- **Info lines count too.** A varying number of `i`/`iln` lines at the end of
-  a section or of the book now gives DIFF. Keep such counts fixed, or log
-  them with `println` instead.
+- **Info lines count too.** Fewer `i`/`iln` lines than the snapshot has at
+  the end of a section or of the book now gives DIFF (extra ones stay OK).
+  Keep such counts fixed, or log them with `println` instead.
 - **Empty output fails.** A test that prints nothing against a non-empty
   snapshot is DIFF.
 
-Sections may still come in another order than the snapshot's (a heading's
-seek wraps around): lines a heading skips are judged at the end of the test,
-and count as missing only if no other part of the output printed them. A
-section that is really gone is still DIFF when the others are reordered.
+Sections may come in another order than the snapshot's, within one limit: a
+heading's seek wraps around to the start of the snapshot only while the cursor
+is still inside it. Once the snapshot's LAST section has been printed, the
+cursor is at the end and later headings are not found, so a book that prints
+the snapshot's last section before others (reversing the sections, say) is
+DIFF, as it always was. Otherwise, lines a heading skips are judged at the end
+of the test, and count as missing only if no other part of the output printed
+them. A section that is really gone is still DIFF when the others are
+reordered.
 Missing lines are listed at the end of the report, grouped by the heading
 they were skipped before.
 
-Not covered yet: a tested line replaced by an info line still passes, and
-`anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
+Not covered yet:
+- a tested line replaced by an info line still passes;
+- `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently;
+- extra output lines shift what the following lines are compared against, so
+  extra info lines can make a line dropped later, even in another section,
+  count as printed (the line-by-line comparison does not realign).
 
 If you do not want timings (or any volatile value) baked into the
 snapshot at all, write them with `println` to the test log instead, or
@@ -453,9 +462,10 @@ fixed (e.g., dictionary iteration), seek the cursor before writing:
 
 ```scala
 def testNonLinearOutput(t: TestCaseRun): Unit = {
-  // Headers automatically seek to a matching line in the snapshot, so sections
-  // may come in any order. Since 0.4.17, non-blank snapshot lines that no part
-  // of the output printed are reported as a DIFF at the end of the test.
+  // Headers automatically seek to a matching line in the snapshot, wrapping
+  // around to its start, so sections may come in another order, as long as the
+  // snapshot's last section is not printed before others. Since 0.4.17, non-blank
+  // snapshot lines that no part of the output printed are a DIFF at the end.
   // Use anchor/seek explicitly when content arrives in non-fixed order.
 
   t.anchor("Total: ")           // seek to a line starting with "Total: ", then write the prefix
