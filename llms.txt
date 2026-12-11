@@ -82,7 +82,8 @@ Run: `sbt 'Test/runMain booktest.BooktestMain my.MyTests'`. First run writes
   neighboring `t` content.
 - Output that disappears is a DIFF: non-blank snapshot lines skipped at the end
   of the book or before a heading, and not printed anywhere else in the output,
-  are listed with `-` in the report (since 0.4.17). Reordered sections stay OK.
+  are listed with `-` in the report (since 0.4.17). Reordered sections stay OK, unless the
+  snapshot's last section is printed before others (that is DIFF, as before).
 
 **Failure**:
 - `f(text)` / `fln(text)` — fail content (always marks test failed)

@@ -33,15 +33,24 @@ books had a section shorter than its snapshot (one gate run, 10 days old). It
 was a static comparison of snapshots with the run's output, not a run of this
 code.
 
+Reordering has one limit, unchanged by this: the seek wraps around only while
+the cursor is inside the snapshot, so printing the snapshot's last section
+before others is DIFF.
+
 Known gaps, not addressed here: a tested line replaced by an info line still
-passes, and `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
+passes; `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently;
+and an extra info line early in a section shifts the comparison, so a line
+dropped later can count as printed.
 
 Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
 section's last two lines before a heading, a line before a blank line, and a
 middle line as a control. The first three passed before this change. Also
 covered: a heading right after a line without a newline, from `t` or `i`, stays
 OK on unchanged output, sections swapped with nothing missing stay OK, and a
-section dropped from a reordered book is DIFF, naming only that section.
+section dropped from a reordered book is DIFF, naming only that section. A
+section dropped before another section with the same heading is DIFF too (found
+in review before release: the check looked for the heading one line earlier
+than the seek does).
 
 ## 0.4.16 (2026-12-10)
 
