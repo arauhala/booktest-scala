@@ -77,8 +77,19 @@ that the output skipped, the case is DIFF and the report lists them with a
 `-` marker. This covers lines at the end of the book and lines at the end of
 a section, just before a heading: before 0.4.17, a check printed last in the
 book or in a section could be deleted and the case still passed. Blank lines
-never count. Info lines count too: if an `i`/`iln` line stops being printed
-at the end of a section, the snapshot changed, so re-accept it.
+never count. Two consequences to know:
+
+- **Info lines count too.** A varying number of `i`/`iln` lines at the end of
+  a section or of the book now gives DIFF. Keep such counts fixed, or log
+  them with `println` instead.
+- **Empty output fails.** A test that prints nothing against a non-empty
+  snapshot is DIFF.
+
+If sections are printed in another order than the snapshot's, the report
+lists the moved lines as missing (such a case was DIFF before too).
+
+Not covered yet: a tested line replaced by an info line still passes, and
+`anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
 
 If you do not want timings (or any volatile value) baked into the
 snapshot at all, write them with `println` to the test log instead, or

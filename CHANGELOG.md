@@ -19,14 +19,29 @@ DIFF, and the report lists them with a `-` marker and where they went missing.
 Blank lines never count. If a heading is not found ahead of the cursor (sections
 printed in another order), the seek behaves as before.
 
-This can turn a green book red only where output really is missing from it,
-including an info line that stopped being printed at a section's end. Measured
-on a large downstream suite before the change: 0 of 2,921 passing books had a
-section shorter than its snapshot (one gate run, 10 days old).
+A line written without a newline (`t(...)` / `i(...)`) right before a heading
+still owns its snapshot line, so unchanged output stays OK.
+
+Behaviour changes that can turn a green book red:
+- a varying number of info lines at the end of a section or of the book;
+- a test whose output became empty, against a non-empty snapshot.
+
+Measured on a large downstream suite before the change: 0 of 2,921 passing
+books had a section shorter than its snapshot (one gate run, 10 days old). It
+was a static comparison of snapshots with the run's output, not a run of this
+code.
+
+If sections are printed in another order than the snapshot's, the report lists
+the moved lines as missing; such a case was already DIFF.
+
+Known gaps, not addressed here: a tested line replaced by an info line still
+passes, and `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently.
 
 Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
 section's last two lines before a heading, a line before a blank line, and a
-middle line as a control. The first three passed before this change.
+middle line as a control. The first three passed before this change. Also
+covered: a heading right after a line without a newline, from `t` or `i`, stays
+OK on unchanged output.
 
 ## 0.4.16 (2026-12-10)
 

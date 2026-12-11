@@ -148,7 +148,9 @@ class TestCaseRun(
     * and the heading's seek skipped whatever was left. */
   private def reportDroppedLines(until: Option[String]): Unit = {
     if (expLine == null || expLineNumber < 1) return
-    val ahead = expAllLines.drop(expLineNumber - 1)
+    // A partly written output line (t/i without a newline) is still consuming
+    // the current snapshot line, so that line is not missing: start after it.
+    val ahead = expAllLines.drop(if (outLine.nonEmpty) expLineNumber else expLineNumber - 1)
     val stop = until match {
       case Some(target) => ahead.indexWhere(_ == target)
       case None         => ahead.length

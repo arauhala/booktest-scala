@@ -23,6 +23,17 @@ class DroppedOutputCases(drop: Set[String] = Set.empty) extends TestSuite {
   }
 }
 
+/** Helper suite: a heading right after a line written without a newline, by
+  * `t` or by `i`. The output is the same every run, so both must stay OK. */
+class PartialLineCases extends TestSuite {
+  def testTestedPartialLine(t: TestCaseRun): Unit = {
+    t.h1("Top"); t.tln("x"); t.t("value: 1"); t.h2("H"); t.tln("y")
+  }
+  def testInfoPartialLine(t: TestCaseRun): Unit = {
+    t.tln("intro"); t.i("took 1 ms"); t.h1("A"); t.tln("a")
+  }
+}
+
 /** Meta test: output that DISAPPEARS is a difference wherever it was in the
   * book. Before, a line at the end of the book, or at the end of a section
   * (just before a heading), could be deleted and the case still passed: so a
@@ -67,6 +78,22 @@ class DroppedOutputTest extends TestSuite {
     val r = new TestRunner(config(dir, accept = false)).runSuite(new DroppedOutputCases()).results.head
     t.tln(s"verdict: ${r.successState}")
     if (r.successState != SuccessState.OK) t.fail(s"expected OK, got ${r.successState}")
+  }
+
+  def testUnchangedPartialLineBeforeAHeadingStillPasses(t: TestCaseRun): Unit = {
+    t.h1("A heading right after a line without a newline: unchanged output is OK")
+    t.tln("`t(\"value: 1\")` or `i(\"took 1 ms\")` with no newline, then a heading. The partial")
+    t.tln("line is still consuming its snapshot line when the heading starts, so that")
+    t.tln("line is not missing.")
+    t.tln()
+    val dir = t.tmpDir("partial")
+    new TestRunner(config(dir, accept = true)).runSuite(new PartialLineCases())
+    val rs = new TestRunner(config(dir, accept = false)).runSuite(new PartialLineCases()).results
+    rs.sortBy(_.testName).foreach { r =>
+      val name = r.testName.split("/").last
+      t.tln(s"$name: ${r.successState}")
+      if (r.successState != SuccessState.OK) t.fail(s"$name: unchanged output gave ${r.successState}")
+    }
   }
 
   def testTrailingLine(t: TestCaseRun): Unit = {
