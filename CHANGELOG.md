@@ -25,7 +25,8 @@ A line written without a newline (`t(...)` / `i(...)`) right before a heading
 still owns its snapshot line, so unchanged output stays OK.
 
 Behaviour changes that can turn a green book red:
-- a varying number of info lines at the end of a section or of the book;
+- fewer info lines than the snapshot has at the end of a section or of the book
+  (extra ones stay OK);
 - a test whose output became empty, against a non-empty snapshot.
 
 Measured on a large downstream suite before the change: 0 of 2,921 passing
@@ -39,8 +40,8 @@ before others is DIFF.
 
 Known gaps, not addressed here: a tested line replaced by an info line still
 passes; `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently;
-and an extra info line early in a section shifts the comparison, so a line
-dropped later can count as printed.
+and extra info lines shift the comparison, so they can make a line dropped
+later, even in another section, count as printed.
 
 Tested in `test/DroppedOutputTest`: the last line, the last two lines, a
 section's last two lines before a heading, a line before a blank line, and a

@@ -79,9 +79,9 @@ a section, just before a heading: before 0.4.17, a check printed last in the
 book or in a section could be deleted and the case still passed. Blank lines
 never count. Two consequences to know:
 
-- **Info lines count too.** A varying number of `i`/`iln` lines at the end of
-  a section or of the book now gives DIFF. Keep such counts fixed, or log
-  them with `println` instead.
+- **Info lines count too.** Fewer `i`/`iln` lines than the snapshot has at
+  the end of a section or of the book now gives DIFF (extra ones stay OK).
+  Keep such counts fixed, or log them with `println` instead.
 - **Empty output fails.** A test that prints nothing against a non-empty
   snapshot is DIFF.
 
@@ -101,8 +101,8 @@ Not covered yet:
 - a tested line replaced by an info line still passes;
 - `anchor`, `seekPrefix` and `jump` still skip snapshot lines silently;
 - extra output lines shift what the following lines are compared against, so
-  an extra info line early in a section can make a dropped line later count as
-  printed (the line-by-line comparison does not realign).
+  extra info lines can make a line dropped later, even in another section,
+  count as printed (the line-by-line comparison does not realign).
 
 If you do not want timings (or any volatile value) baked into the
 snapshot at all, write them with `println` to the test log instead, or
