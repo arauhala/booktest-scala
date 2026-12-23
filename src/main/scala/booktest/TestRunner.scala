@@ -50,6 +50,10 @@ case class RunConfig(
   // OK and that nothing depends on has its `.tmp` removed as soon as it finishes
   // (see TestRunner.dropLeafTmp). --keep-tmp or BOOKTEST_KEEP_TMP=1 turns that off.
   keepTmp: Boolean = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0"),
+  // --clean-tmp / BOOKTEST_CLEAN_TMP=1, for small disks: also remove, at the end
+  // of the run, the .tmp and .bin of producers that passed with all their
+  // dependents, and the log of every passing case (see TestRunner.cleanAfterRun).
+  cleanTmp: Boolean = sys.env.get("BOOKTEST_CLEAN_TMP").exists(v => v.nonEmpty && v != "0"),
   // --min-free / BOOKTEST_MIN_FREE: a case does not start while the disk under
   // outputDir has less free space than this (see DiskFloor). None: no check.
   minFree: Option[DiskFloor] = sys.env.get("BOOKTEST_MIN_FREE").filter(_.trim.nonEmpty).map(DiskFloor.parse),
@@ -327,7 +331,12 @@ class TestRunner(config: RunConfig = RunConfig()) {
    * refuses and says how to produce the entry (--require-cache).
    */
   def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite = null): TestResult =
-    withCache(testCase, suiteName)(() => withDiskBudget(testCase, suiteName)(() =>
+    runTestCase(testCase, suiteName, suite, valueNeeded = false)
+
+  /** @param valueNeeded a consumer is waiting for this case's return value: a
+    *                    cache hit cannot supply it when its `.bin` is missing. */
+  private def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite, valueNeeded: Boolean): TestResult =
+    withCache(testCase, suiteName, valueNeeded)(() => withDiskBudget(testCase, suiteName)(() =>
       dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite))))
 
   /** Do not start a case on a disk below the `--min-free` floor: FAIL it at once
@@ -391,21 +400,79 @@ class TestRunner(config: RunConfig = RunConfig()) {
     * unknown, so the `.tmp` is kept. Before this, every case's `.tmp` (whole
     * databases, for some suites) stayed to the end of the run and could fill the disk. */
   private def dropLeafTmp(testCase: TestCase, suiteName: String, suite: TestSuite)(result: TestResult): TestResult = {
-    if (!config.keepTmp && suite != null && result.passed &&
-        result.successState == SuccessState.OK && !hasDependents(testCase.name, suite)) {
-      val tmp = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName)) / s"${testCase.name}.tmp"
-      // Cleanup is housekeeping: a failure (a lingering writer, an open engine)
-      // keeps the .tmp, never changes the verdict, never aborts the run.
-      try { if (os.exists(tmp)) os.remove.all(tmp) }
-      catch {
-        case NonFatal(e) =>
-          config.output.println(s"warning: could not remove $tmp, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
+    if (!config.keepTmp && suite != null && result.passed && result.successState == SuccessState.OK) {
+      val base = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName))
+      if (!hasDependents(testCase.name, suite)) {
+        removeQuietly(base / s"${testCase.name}.tmp")
+        // --clean-tmp: a passing leaf's log has nothing to diagnose. A producer's
+        // log waits for the end-of-run decision: if a dependent fails, it is
+        // part of that failure's evidence.
+        if (config.cleanTmp) removeQuietly(base / s"${testCase.name}.log")
       }
     }
     result
   }
 
-  private def withCache(testCase: TestCase, suiteName: String)(run: () => TestResult): TestResult = {
+  /** Cleanup is housekeeping: a failure (a lingering writer, an open engine)
+    * keeps the file, never changes a verdict, never aborts the run. */
+  private def removeQuietly(p: os.Path): Unit =
+    try { if (os.exists(p)) os.remove.all(p) }
+    catch {
+      case NonFatal(e) =>
+        config.output.println(s"warning: could not remove $p, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
+    }
+
+  /** --clean-tmp, at the end of the run (every live resource is closed by then,
+    * so none still reads its input's files): remove the `.tmp` and `.bin` of each
+    * producer that has a result in this run, passed, and whose dependents in this
+    * run all passed. Dependents count TRANSITIVELY, through cases and live
+    * resources: in A -> B -> C with C failing, B's value may point into A's
+    * `.tmp`, and re-running C stops at B, so A is evidence too. A dependent
+    * that did not run in this run does not block. A later run that needs its value finds no `.bin` and re-runs
+    * it. A producer with a failing or differing dependent keeps everything: its
+    * state is evidence. */
+  private def cleanProducersAfterRun(suites: List[TestSuite], results: List[TestResult]): Unit = {
+    if (!config.cleanTmp || config.keepTmp) return
+    val byName = results.map(r => r.testName -> r).toMap
+    def ok(r: TestResult) = r.passed && r.successState == SuccessState.OK
+    suites.foreach { suite =>
+      val suitePath = config.getSuitePath(suite.fullClassName)
+      def refers(dep: String, name: String) = dep == name || dep.endsWith("/" + name)
+      suite.testCases.filter(tc => hasDependents(tc.name, suite)).foreach { producer =>
+        byName.get(s"$suitePath/${producer.name}").filter(ok).foreach { _ =>
+          // Every case that depends on it, directly or through other cases and
+          // the live resources built from them.
+          def directDependents(name: String): List[TestCase] = {
+            val res = suite.liveResources.filter(_.deps.exists {
+              case TestDep(ref) => refers(ref.name, name)
+              case _            => false
+            }).map(_.name).toSet
+            suite.testCases.filter { tc =>
+              tc.dependencies.exists(refers(_, name)) ||
+                liveResources.transitiveResourceClosure(tc.dependencies).exists(n =>
+                  res.exists(r => n == r || n.endsWith("/" + r) || r.endsWith("/" + n)))
+            }
+          }
+          val seen = scala.collection.mutable.LinkedHashSet[String]()
+          var frontier = List(producer.name)
+          while (frontier.nonEmpty) {
+            val next = frontier.flatMap(directDependents).map(_.name).filterNot(seen.contains)
+            seen ++= next
+            frontier = next.distinct
+          }
+          val allOk = seen.forall(d => byName.get(s"$suitePath/$d").forall(ok))
+          if (allOk) {
+            val base = config.outputDir / ".out" / os.RelPath(suitePath)
+            removeQuietly(base / s"${producer.name}.tmp")
+            removeQuietly(base / s"${producer.name}.bin")
+            removeQuietly(base / s"${producer.name}.log")
+          }
+        }
+      }
+    }
+  }
+
+  private def withCache(testCase: TestCase, suiteName: String, valueNeeded: Boolean = false)(run: () => TestResult): TestResult = {
     if (!config.useCache && !config.requireCache && !config.verifyCache)
       return run()
 
@@ -416,6 +483,13 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // edit to one test file invalidates that suite rather than the module.
     val snapDigest = fingerprint.caseDigest(suiteName, testCase.name, snapshotDir)
 
+    // A cache hit runs nothing, so it returns no value. When a consumer needs
+    // this case's value and its `.bin` is not on disk (a fresh checkout: `.out`
+    // is not committed), honouring the hit would leave the consumer without
+    // its input; the case must run for real. Only then: a producer whose
+    // consumers are cache hits too stays skipped.
+    val binMissing = valueNeeded &&
+      !os.exists(config.outputDir / ".out" / suitePathSegments / s"${testCase.name}.bin")
     val claimed = cacheManifest.matches(fullName, snapDigest)
 
     if (config.verifyCache) {
@@ -450,7 +524,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
       return real
     }
 
-    if (claimed) {
+    if (claimed && !binMissing) {
       // Proven unnecessary: this exact input hash already passed.
       if (config.verbose) config.output.println(s"$fullName CACHED")
       releaseUnstarted(testCase, suiteName)
@@ -461,7 +535,11 @@ class TestRunner(config: RunConfig = RunConfig()) {
                         output = "", diff = None, durationMs = 0, skipped = true)
     }
 
-    if (config.requireCache) {
+    // --require-cache refuses a MISS. A valid entry whose value is needed but not
+    // on disk is not a miss: the entry hit, so the case may run to supply the
+    // value. (Under --require-cache a consumer that misses is refused before it
+    // resolves anything, so today this is not reached; it stays correct if it is.)
+    if (config.requireCache && !(claimed && binMissing)) {
       releaseUnstarted(testCase, suiteName)
       return TestResult(testName = fullName, passed = false, successState = SuccessState.FAIL,
                         output = "",
@@ -915,6 +993,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
     
     // Write case reports for review functionality
     writeCaseReports(finalResults)
+
+    cleanProducersAfterRun(suites, finalResults)
 
     // Recalculate counts after potential review updates
     val finalPassedCount = finalResults.count(_.passed)
@@ -1903,6 +1983,25 @@ class TestRunner(config: RunConfig = RunConfig()) {
       out.println(s"    Dependency '$depName': ${cached.isDefined}")
     }
     cached.getOrElse {
+      // One auto-run per dependency at a time: under -pN two consumers that both
+      // miss its value would otherwise both run it, writing the same .tmp, .md and
+      // .bin. The second one, once it holds the lock, finds the value the first
+      // produced. (The dependency graph is acyclic, so nested auto-runs of other
+      // dependencies, each under its own lock, cannot deadlock.)
+      val lock = autoRunLocks.computeIfAbsent(s"$suitePath/$depName", _ => new Object)
+      lock.synchronized {
+        loadDependencyValue(depName, suitePath, testRun).getOrElse(autoRunDependency(depName, suitePath, testRun, suiteName, suite))
+      }
+    }
+  }
+
+  private val autoRunLocks = new java.util.concurrent.ConcurrentHashMap[String, Object]()
+
+  private def autoRunDependency(
+    depName: String, suitePath: String, testRun: TestCaseRun,
+    suiteName: String, suite: TestSuite
+  ): Any = {
+    {
       // Auto-run missing dependency (build-system behavior, like Python booktest)
       if (suite != null) {
         val depTestCase = suite.testCases.find(_.name == depName)
@@ -1911,7 +2010,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
             if (config.verbose) {
               out.println(s"    Auto-running missing dependency '$depName'...")
             }
-            val depResult = runTestCase(depTC, suiteName, suite)
+            val depResult = runTestCase(depTC, suiteName, suite, valueNeeded = true)
             if (depResult.passed || depResult.successState == SuccessState.DIFF) {
               // Dependency ran - try loading its cached value
               loadDependencyValue(depName, suitePath, testRun).getOrElse {

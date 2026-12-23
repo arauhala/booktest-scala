@@ -31,6 +31,7 @@ object BooktestMain {
     var requireCache = false
     var verifyCache = false
     var keepTmp = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0")
+    var cleanTmp = sys.env.get("BOOKTEST_CLEAN_TMP").exists(v => v.nonEmpty && v != "0")
     var minFree: Option[String] = sys.env.get("BOOKTEST_MIN_FREE").filter(_.trim.nonEmpty)
     var garbageMode = false  // --garbage: list orphan files
     var cleanMode = false  // --clean: remove orphan files and temp directories
@@ -64,6 +65,7 @@ object BooktestMain {
         case "-C" | "--cache" => useCache = true   // consult+write the cache; MISS RUNS THE TEST
         case "--require-cache" => requireCache = true  // MISS FAILS with instructions (CI)
         case "--keep-tmp" => keepTmp = true          // keep every case's .tmp (default: drop a passing leaf's)
+        case "--clean-tmp" => cleanTmp = true        // small disks: also drop passing producers' .tmp/.bin and passing logs
         case "--min-free" =>                          // don't start a case below this much free disk
           i += 1
           if (i >= args.length) throw new IllegalArgumentException("--min-free needs a size, e.g. --min-free 10G")
@@ -194,6 +196,7 @@ object BooktestMain {
       requireCache = requireCache,
       verifyCache = verifyCache,
       keepTmp = keepTmp,
+      cleanTmp = cleanTmp,
       minFree = minFree.map(DiskFloor.parse),
       trace = traceFlag
     )
@@ -323,7 +326,8 @@ object BooktestMain {
             if (!logContent.endsWith("\n")) println()
             println()
           } else {
-            println(s"No log file found for $suiteName/${testCase.name}")
+            println(s"No log file found for $suiteName/${testCase.name}" +
+              (if (cleanTmp) " (--clean-tmp removes a passing case's log)" else ""))
           }
         }
       }
