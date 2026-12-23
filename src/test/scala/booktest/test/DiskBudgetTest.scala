@@ -109,10 +109,19 @@ class DiskBudgetTest extends TestSuite {
       output = log, minFree = Some(DiskFloor.parse(floor)), diskProbe = probe)
   }
 
+  /** Accept the snapshots, then a cached run on a roomy disk: a cache entry is
+    * recorded only for a case that passed against an existing snapshot. */
+  private def cached(dir: os.Path): Unit = {
+    new TestRunner(cfg(dir, "1G", DiskProbes.plenty)).runMultipleSuites(List(new DiskBudgetCases()))
+    val r = new TestRunner(cfg(dir, "1G", DiskProbes.plenty).copy(updateSnapshots = false, useCache = true))
+      .runMultipleSuites(List(new DiskBudgetCases()))
+    require(r.success, "premise: the cached run passed")
+  }
+
   def testACacheHitIsNeverRefused(t: TestCaseRun): Unit = {
     t.h1("A result-cache hit writes nothing, so a full disk does not refuse it")
     val dir = t.tmpDir("cache-hit")
-    new TestRunner(cfg(dir, "1G", DiskProbes.plenty).copy(useCache = true)).runMultipleSuites(List(new DiskBudgetCases()))
+    cached(dir)
     val r = new TestRunner(cfg(dir, "1G", DiskProbes.full).copy(useCache = true)).runMultipleSuites(List(new DiskBudgetCases()))
     r.results.sortBy(_.testName).foreach(x => t.tln(s"${x.testName.split("/").last}: ${x.successState}"))
     check(t, "every cached case is OK on a full disk", r.results.nonEmpty && r.results.forall(_.successState == SuccessState.OK))
@@ -124,7 +133,7 @@ class DiskBudgetTest extends TestSuite {
     t.tln("entry: the entry stays, and no key is blamed.")
     t.tln()
     val dir = t.tmpDir("verify")
-    new TestRunner(cfg(dir, "1G", DiskProbes.plenty).copy(useCache = true)).runMultipleSuites(List(new DiskBudgetCases()))
+    cached(dir)
     val v = new TestRunner(cfg(dir, "1G", DiskProbes.full).copy(verifyCache = true)).runMultipleSuites(List(new DiskBudgetCases()))
     val blamed = v.results.exists(_.diff.exists(_.contains("STALE CACHE ENTRY")))
     val after = new TestRunner(cfg(dir, "1G", DiskProbes.plenty).copy(requireCache = true)).runMultipleSuites(List(new DiskBudgetCases()))
