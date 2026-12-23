@@ -50,6 +50,9 @@ case class RunConfig(
   // OK and that nothing depends on has its `.tmp` removed as soon as it finishes
   // (see TestRunner.dropLeafTmp). --keep-tmp or BOOKTEST_KEEP_TMP=1 turns that off.
   keepTmp: Boolean = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0"),
+  // --min-free / BOOKTEST_MIN_FREE: a case does not start while the disk under
+  // outputDir has less free space than this (see DiskFloor). None: no check.
+  minFree: Option[DiskFloor] = sys.env.get("BOOKTEST_MIN_FREE").filter(_.trim.nonEmpty).map(DiskFloor.parse),
   cacheDir: Option[Path] = None,  // default: <snapshotDir>/_cache entries
   // --trace / BOOKTEST_TRACE=1: also write the structured event log to
   // <outputDir>/.booktest.log. The runner always keeps a bounded
@@ -321,7 +324,19 @@ class TestRunner(config: RunConfig = RunConfig()) {
    * refuses and says how to produce the entry (--require-cache).
    */
   def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite = null): TestResult =
-    withCache(testCase, suiteName)(() => dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite)))
+    withCache(testCase, suiteName)(() => withDiskBudget(testCase, suiteName)(() =>
+      dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite))))
+
+  /** Do not start a case on a disk below the `--min-free` floor: FAIL it at once
+    * with the reason. Inside withCache, so a cache hit (which writes nothing)
+    * is never refused; on both execution paths, and on a dependency's auto-run. */
+  private def withDiskBudget(testCase: TestCase, suiteName: String)(run: () => TestResult): TestResult =
+    config.minFree.flatMap(DiskFloor.check(config.outputDir, _)) match {
+      case None => run()
+      case Some(msg) =>
+        TestResult(testName = s"${config.getSuitePath(suiteName)}/${testCase.name}",
+          passed = false, successState = SuccessState.FAIL, output = "", diff = Some(msg), durationMs = 0)
+    }
 
   /** Whether anything can read `name`'s `.tmp` after it finishes: a case of the
     * suite that declares it as a dependency, or a live resource built from its
@@ -712,6 +727,12 @@ class TestRunner(config: RunConfig = RunConfig()) {
     out.println()
     out.println("# test results:")
     out.println()
+
+    // Said once, up front: below the floor every case will be refused.
+    config.minFree.flatMap(DiskFloor.banner(config.outputDir, _)).foreach { msg =>
+      out.println(LightRed(msg))
+      out.println()
+    }
 
     // Register live-resource declarations from every suite so dep resolution
     // can detect "this dep name is a live resource, not a test cache".
@@ -1401,7 +1422,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
                   }
                 try {
                   val result =
-                    withCache(testCase, suiteName)(() => dropLeafTmp(testCase, suiteName, suite)(executeTestSilently(testCase, suiteName, suite)))
+                    withCache(testCase, suiteName)(() => withDiskBudget(testCase, suiteName)(() =>
+                      dropLeafTmp(testCase, suiteName, suite)(executeTestSilently(testCase, suiteName, suite))))
                   report(result)
                 } catch {
                   case NonFatal(rawErr) =>

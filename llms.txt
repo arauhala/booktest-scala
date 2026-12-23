@@ -209,6 +209,8 @@ sbt 'Test/runMain booktest.BooktestMain [flags] [test classes / groups]'
 | `--clean` | Delete orphan files and tmp dirs |
 | `--invalidate-live-on-fail` | Force-close shared live resources on consumer failure |
 | `--capacity NAME=VALUE` | Override a `capacity(NAME, _)` total |
+| `--keep-tmp` | Keep every `<case>.tmp/` (default: a passing case nothing depends on drops it) |
+| `--min-free SIZE` | Don't start a case below SIZE free disk (`10G`, `512M`, `1T`, bytes, `5%`): it FAILs with `disk budget: ...`; off by default |
 | `--setup` | Interactive personal-tool config — writes `~/.booktest` |
 | `--view` | Open selected snapshots in `md_viewer` |
 | `--md-viewer CMD` / `--diff-tool CMD` | One-shot override of resolved tool |
@@ -231,6 +233,8 @@ books-path = books          # Snapshot directory
 - `BOOKTEST_PORT_BASE` — port pool base (default 10000)
 - `BOOKTEST_PORT_MAX` — port pool max (default 60000)
 - `BOOKTEST_CAPACITY_<NAME>` — override `capacity(name, _)` total (uppercase)
+- `BOOKTEST_KEEP_TMP=1` — same as `--keep-tmp`
+- `BOOKTEST_MIN_FREE=10G` — same as `--min-free 10G`
 - `BOOKTEST_DIFF_TOOL` / `BOOKTEST_FAST_DIFF_TOOL` / `BOOKTEST_MD_VIEWER` / `BOOKTEST_LOG_VIEWER` — external review tools (defaults: `diff` / `diff` / `less` / `less`)
 
 External-tool resolution order (later wins): `~/.booktest` → `./booktest.ini` →
