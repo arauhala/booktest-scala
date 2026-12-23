@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Warnings: flag a suspicious number without failing the case
+
+Performance numbers under `-pN`, GC pauses and other load are too noisy to
+assert on, so they were written as info lines, where a regression is invisible
+unless someone reads every book. A warning keeps the run green and the book
+stable while making the number impossible to miss:
+
+- `t.warnOver(label, value, max, unit)` / `t.warnUnder(label, value, min, unit)`:
+  write `label: value unit` as an info line, and warn when the threshold is
+  crossed (the line then ends in `(WARNING: over 250 ms)`).
+- `t.warnln(condition, message)`: like `assertln`, but warns instead of failing.
+- `t.wln(message)`: a free-form warning; writes nothing into the book.
+
+None of these changes the number of lines in the book, so a warning never turns
+into a DIFF. The console counts warnings after each verdict (`ok 120 ms,
+2 warnings`) and lists them after the summary. Every run rewrites
+`books/.out/warnings.md` and `warnings.json` (empty when there were none) with
+each warning's case, message, value and threshold, and the run's time, thread
+count and JVM, for a person or an agent to follow up. `TestResult.warnings` and
+`RunResult.warnings` carry them in code.
+
 ### Output that disappears at the end of a section or of the book is a DIFF
 
 A snapshot did not notice output that went missing in two places:

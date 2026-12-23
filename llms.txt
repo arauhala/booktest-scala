@@ -85,6 +85,13 @@ Run: `sbt 'Test/runMain booktest.BooktestMain my.MyTests'`. First run writes
   are listed with `-` in the report (since 0.4.17). Reordered sections stay OK, unless the
   snapshot's last section is printed before others (that is DIFF, as before).
 
+**Warnings** (never fail the case; for noisy numbers like perf under -pN):
+- `warnOver(label, value, max, unit="")` / `warnUnder(label, value, min, unit="")` — always one info line `label: value unit`, with ` (WARNING: over|under T)` appended when crossed
+- `warnln(condition, message)` — one info line, `ok` or `WARNING: message`
+- `wln(message)` — warning only, nothing written into the book
+- Console: `ok 12 ms, 2 warnings` per case, list after the summary. Every run rewrites `books/.out/warnings.md` and `warnings.json` (case path, message, label, value, threshold; run timestamp, threads, java). `TestResult.warnings`, `RunResult.warnings`
+- A cached (-C) case raises no warnings; warnings do not block caching
+
 **Failure**:
 - `f(text)` / `fln(text)` — fail content (always marks test failed)
 - `fail()` / `fail(message)` — mark test failed without throwing
