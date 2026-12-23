@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### A consumer of a cached producer gets the producer's value
+
+Under the result cache (`-C`), on a fresh checkout (a CI runner, where `.out` is
+not committed), a consumer whose cache entry missed while its producer's entry
+hit failed with "auto-run but produced no cached value": a cache hit runs
+nothing, so it returned no value, and the producer's `.bin` was not on disk.
+Now a producer whose value a consumer needs, and whose `.bin` is missing, runs
+for real. A producer nobody needs a value from stays a cache hit.
+
 ### Warnings: flag a suspicious number without failing the case
 
 Performance numbers under `-pN`, GC pauses and other load are too noisy to
