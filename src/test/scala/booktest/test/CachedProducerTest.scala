@@ -14,7 +14,11 @@ class CachedProducerCases extends TestSuite {
 class TwoConsumerCases extends TestSuite {
   def testProducer(t: TestCaseRun): String = {
     TwoConsumerCases.runs.incrementAndGet()
-    Thread.sleep(300)
+    // Two overlapping runs both get through at once; a single run waits out
+    // the timeout. So when two runs CAN overlap, they do, deterministically.
+    val latch = TwoConsumerCases.entered
+    latch.countDown()
+    latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
     t.tln("producing"); "the value"
   }
   @DependsOn(Array("testProducer"))
@@ -22,7 +26,10 @@ class TwoConsumerCases extends TestSuite {
   @DependsOn(Array("testProducer"))
   def testConsumerB(t: TestCaseRun, v: String): Unit = t.tln(s"got: $v")
 }
-object TwoConsumerCases { val runs = new java.util.concurrent.atomic.AtomicInteger(0) }
+object TwoConsumerCases {
+  val runs = new java.util.concurrent.atomic.AtomicInteger(0)
+  @volatile var entered = new java.util.concurrent.CountDownLatch(0)
+}
 
 /** Meta test: under the result cache (-C), a consumer that must run while its
   * producer is a cache hit still gets the producer's value.
@@ -90,6 +97,7 @@ class CachedProducerTest extends TestSuite {
     os.write.over(manifest, os.read.lines(manifest).filterNot(l => l.contains("/consumerA ") || l.contains("/consumerB ")).mkString("\n") + "\n")
     os.remove.all(dir / ".out")
     TwoConsumerCases.runs.set(0)
+    TwoConsumerCases.entered = new java.util.concurrent.CountDownLatch(2)
     val r = new TestRunner(cfg(dir, threads = 2).copy(useCache = true)).runMultipleSuites(List(new TwoConsumerCases()))
     t.tln(s"producer runs: ${TwoConsumerCases.runs.get}")
     check(t, "both consumers pass", r.results.filter(_.testName.contains("/consumer")).forall(_.successState == SuccessState.OK))
