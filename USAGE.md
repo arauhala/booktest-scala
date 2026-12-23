@@ -858,7 +858,7 @@ sbt "Test/runMain booktest.BooktestMain --clean"
 | `-c, --continue` | Skip tests that passed in previous run |
 | `-r, --refresh-deps` | Force re-run of transitive dependencies (default: load from `.bin` if present) |
 | `--keep-tmp` | Keep every case's `<case>.tmp/` (default: a case that passed OK and that nothing depends on drops it when it finishes; also `BOOKTEST_KEEP_TMP=1`) |
-| `--clean-tmp` | For small disks (also `BOOKTEST_CLEAN_TMP=1`). On top of the default: a passing case's `.log` is removed when it finishes, and at the end of the run each producer that passed, with all its dependents passing, loses its `.tmp` and `.bin` (a later run that needs its value re-runs it). A FAIL or DIFF keeps everything, and so does the producer of a failing case. `--keep-tmp` wins over it |
+| `--clean-tmp` | For small disks (also `BOOKTEST_CLEAN_TMP=1`). On top of the default: a passing case's `.log` is removed when it finishes, and at the end of the run each producer that passed, with every dependent that ran in this run passing (transitively, through cases and live resources), loses its `.tmp` and `.bin` (a later run that needs its value re-runs it). A FAIL or DIFF keeps everything, and so does the producer of a failing case. `--keep-tmp` wins over it |
 | `-S, --recapture` | Force regenerate all snapshots |
 | `-s, --update` | Auto-accept all snapshot changes (DIFF and FAIL) |
 | `-a, --accept` | Auto-accept DIFF tests only (not FAIL) |

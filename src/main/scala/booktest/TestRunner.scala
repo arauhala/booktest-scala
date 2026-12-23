@@ -376,7 +376,10 @@ class TestRunner(config: RunConfig = RunConfig()) {
   /** --clean-tmp, at the end of the run (every live resource is closed by then,
     * so none still reads its input's files): remove the `.tmp` and `.bin` of each
     * producer that has a result in this run, passed, and whose dependents in this
-    * run all passed. A later run that needs its value finds no `.bin` and re-runs
+    * run all passed. Dependents count TRANSITIVELY, through cases and live
+    * resources: in A -> B -> C with C failing, B's value may point into A's
+    * `.tmp`, and re-running C stops at B, so A is evidence too. A dependent
+    * that did not run in this run does not block. A later run that needs its value finds no `.bin` and re-runs
     * it. A producer with a failing or differing dependent keeps everything: its
     * state is evidence. */
   private def cleanProducersAfterRun(suites: List[TestSuite], results: List[TestResult]): Unit = {
@@ -388,17 +391,27 @@ class TestRunner(config: RunConfig = RunConfig()) {
       def refers(dep: String, name: String) = dep == name || dep.endsWith("/" + name)
       suite.testCases.filter(tc => hasDependents(tc.name, suite)).foreach { producer =>
         byName.get(s"$suitePath/${producer.name}").filter(ok).foreach { _ =>
-          // Resources built from this producer, and the cases that use them.
-          val resources = suite.liveResources.filter(_.deps.exists {
-            case TestDep(ref) => refers(ref.name, producer.name)
-            case _            => false
-          }).map(_.name).toSet
-          val dependents = suite.testCases.filter { tc =>
-            tc.dependencies.exists(refers(_, producer.name)) ||
-              liveResources.transitiveResourceClosure(tc.dependencies).exists(n =>
-                resources.exists(r => n == r || n.endsWith("/" + r) || r.endsWith("/" + n)))
+          // Every case that depends on it, directly or through other cases and
+          // the live resources built from them.
+          def directDependents(name: String): List[TestCase] = {
+            val res = suite.liveResources.filter(_.deps.exists {
+              case TestDep(ref) => refers(ref.name, name)
+              case _            => false
+            }).map(_.name).toSet
+            suite.testCases.filter { tc =>
+              tc.dependencies.exists(refers(_, name)) ||
+                liveResources.transitiveResourceClosure(tc.dependencies).exists(n =>
+                  res.exists(r => n == r || n.endsWith("/" + r) || r.endsWith("/" + n)))
+            }
           }
-          val allOk = dependents.forall(d => byName.get(s"$suitePath/${d.name}").forall(ok))
+          val seen = scala.collection.mutable.LinkedHashSet[String]()
+          var frontier = List(producer.name)
+          while (frontier.nonEmpty) {
+            val next = frontier.flatMap(directDependents).map(_.name).filterNot(seen.contains)
+            seen ++= next
+            frontier = next.distinct
+          }
+          val allOk = seen.forall(d => byName.get(s"$suitePath/$d").forall(ok))
           if (allOk) {
             val base = config.outputDir / ".out" / os.RelPath(suitePath)
             removeQuietly(base / s"${producer.name}.tmp")

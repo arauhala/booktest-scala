@@ -7,8 +7,9 @@
 0.4.16 removes a passing case's `.tmp` when nothing depends on it. A machine
 with a small disk needs more: with `--clean-tmp` (or `BOOKTEST_CLEAN_TMP=1`),
 a passing case also drops its `.log` when it finishes, and at the end of the run
-each producer that passed, and whose dependents all passed, drops its `.tmp` and
-its stored value (`.bin`). A later run that needs that value re-runs the
+each producer that passed, and whose dependents that ran in this run all passed
+(transitively: in A -> B -> C with C failing, A is kept too), drops its `.tmp`
+and its stored value (`.bin`). A later run that needs that value re-runs the
 producer. Anything that failed or differed keeps its files, and so does the
 producer of a failing case: they are the evidence. It runs at the end of the
 run, after every live resource is closed, so no resource loses its files while

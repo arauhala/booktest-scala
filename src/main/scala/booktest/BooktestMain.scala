@@ -319,7 +319,8 @@ object BooktestMain {
             if (!logContent.endsWith("\n")) println()
             println()
           } else {
-            println(s"No log file found for $suiteName/${testCase.name}")
+            println(s"No log file found for $suiteName/${testCase.name}" +
+              (if (cleanTmp) " (--clean-tmp removes a passing case's log)" else ""))
           }
         }
       }
