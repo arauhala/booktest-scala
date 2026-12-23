@@ -425,7 +425,11 @@ class TestRunner(config: RunConfig = RunConfig()) {
                         output = "", diff = None, durationMs = 0, skipped = true)
     }
 
-    if (config.requireCache) {
+    // --require-cache refuses a MISS. A valid entry whose value is needed but not
+    // on disk is not a miss: the entry hit, so the case may run to supply the
+    // value. (Under --require-cache a consumer that misses is refused before it
+    // resolves anything, so today this is not reached; it stays correct if it is.)
+    if (config.requireCache && !(claimed && binMissing)) {
       return TestResult(testName = fullName, passed = false, successState = SuccessState.FAIL,
                         output = "",
                         // The suggested command MUST carry the cache flag: without
