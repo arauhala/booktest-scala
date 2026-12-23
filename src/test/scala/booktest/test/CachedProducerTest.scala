@@ -9,6 +9,21 @@ class CachedProducerCases extends TestSuite {
   def testConsumer(t: TestCaseRun, v: String): Unit = t.tln(s"got: $v")
 }
 
+/** Helper suite: one producer, two consumers. The producer counts its runs and
+  * takes a moment, so two consumers that both need its value overlap. */
+class TwoConsumerCases extends TestSuite {
+  def testProducer(t: TestCaseRun): String = {
+    TwoConsumerCases.runs.incrementAndGet()
+    Thread.sleep(300)
+    t.tln("producing"); "the value"
+  }
+  @DependsOn(Array("testProducer"))
+  def testConsumerA(t: TestCaseRun, v: String): Unit = t.tln(s"got: $v")
+  @DependsOn(Array("testProducer"))
+  def testConsumerB(t: TestCaseRun, v: String): Unit = t.tln(s"got: $v")
+}
+object TwoConsumerCases { val runs = new java.util.concurrent.atomic.AtomicInteger(0) }
+
 /** Meta test: under the result cache (-C), a consumer that must run while its
   * producer is a cache hit still gets the producer's value.
   *
@@ -61,6 +76,24 @@ class CachedProducerTest extends TestSuite {
   def testConsumerOfACachedProducerParallel(t: TestCaseRun): Unit = {
     t.h1("-C -p2: the same")
     runIt(t, "par", threads = 2)
+  }
+
+  def testTwoConsumersRunTheProducerOnce(t: TestCaseRun): Unit = {
+    t.h1("-C -p2: two consumers that both need the producer's value run it once")
+    t.tln("Both miss, the producer is a cache hit with no value, and each consumer")
+    t.tln("would run the producer itself: two writers of the same .tmp, .md and .bin.")
+    t.tln()
+    val dir = t.tmpDir("two")
+    new TestRunner(cfg(dir).copy(updateSnapshots = true)).runMultipleSuites(List(new TwoConsumerCases()))
+    new TestRunner(cfg(dir).copy(useCache = true)).runMultipleSuites(List(new TwoConsumerCases()))
+    val manifest = dir / Fingerprint.ManifestName
+    os.write.over(manifest, os.read.lines(manifest).filterNot(l => l.contains("/consumerA ") || l.contains("/consumerB ")).mkString("\n") + "\n")
+    os.remove.all(dir / ".out")
+    TwoConsumerCases.runs.set(0)
+    val r = new TestRunner(cfg(dir, threads = 2).copy(useCache = true)).runMultipleSuites(List(new TwoConsumerCases()))
+    t.tln(s"producer runs: ${TwoConsumerCases.runs.get}")
+    check(t, "both consumers pass", r.results.filter(_.testName.contains("/consumer")).forall(_.successState == SuccessState.OK))
+    check(t, "the producer ran exactly once", TwoConsumerCases.runs.get == 1)
   }
 
   def testAProducerNobodyNeedsStaysSkipped(t: TestCaseRun): Unit = {
