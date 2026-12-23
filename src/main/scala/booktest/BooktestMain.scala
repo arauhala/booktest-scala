@@ -66,7 +66,9 @@ object BooktestMain {
         case "--keep-tmp" => keepTmp = true          // keep every case's .tmp (default: drop a passing leaf's)
         case "--min-free" =>                          // don't start a case below this much free disk
           i += 1
-          if (i < args.length) minFree = Some(args(i))
+          if (i >= args.length) throw new IllegalArgumentException("--min-free needs a size, e.g. --min-free 10G")
+          minFree = Some(args(i))
+        case a if a.startsWith("--min-free=") => minFree = Some(a.stripPrefix("--min-free="))
         case "--verify-cache" => verifyCache = true    // run everything; audit what the cache claims
         case "--garbage" => garbageMode = true  // List orphan files in books/
         case "--clean" => cleanMode = true  // Remove orphan files and .tmp directories

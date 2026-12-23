@@ -33,7 +33,10 @@ object DiskFloor {
         case "G" => 1L << 30
         case "T" => 1L << 40
       }
-      DiskFloor(spec.trim, Some((BigDecimal(n) * mult).toLong), None)
+      val b = try (BigDecimal(n) * mult).setScale(0, BigDecimal.RoundingMode.DOWN).toLongExact
+              catch { case _: ArithmeticException =>
+                throw new IllegalArgumentException(s"--min-free: '$spec' is too large") }
+      DiskFloor(spec.trim, Some(b), None)
     case Share(n) if n.toDouble < 100 =>
       DiskFloor(spec.trim, None, Some(n.toDouble))
     case _ =>
@@ -49,21 +52,21 @@ object DiskFloor {
     if (i == 0) s"$b bytes" else String.format(java.util.Locale.ROOT, "%.1f %s", Double.box(v), units(i))
   }
 
-  /** None when `dir`'s disk has at least `floor` free; otherwise a one-line
-    * reason, which each case that is not started reports. A disk that cannot be
-    * inspected is not a reason to stop the run. */
-  def check(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long) = fileStore): Option[String] =
-    status(dir, floor, probe).map { case (p, free, min) =>
+  /** Right(None) when `dir`'s disk has at least `floor` free; Right(reason) with
+    * the one-line reason each case that is not started reports; Left when the
+    * disk cannot be inspected (not a reason to stop the run). */
+  def check(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long) = fileStore): Either[Throwable, Option[String]] =
+    status(dir, floor, probe).map(_.map { case (p, free, min) =>
       s"disk budget: ${human(free)} free under $p, below --min-free ${floor.spec} (${human(min)}); not started"
-    }
+    })
 
   /** The run-start banner: the same check, with what to do about it. */
-  def banner(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long) = fileStore): Option[String] =
-    status(dir, floor, probe).map { case (p, free, min) =>
+  def banner(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long) = fileStore): Either[Throwable, Option[String]] =
+    status(dir, floor, probe).map(_.map { case (p, free, min) =>
       s"disk budget: only ${human(free)} free on the disk of $p, below the floor --min-free ${floor.spec} " +
       s"(${human(min)}). No case will start. Free some space (old books/.out trees are the usual " +
       "suspect) or lower the floor."
-    }
+    })
 
   /** (usable, total) bytes of the disk holding `dir`, or of its nearest
     * existing parent. */
@@ -74,11 +77,11 @@ object DiskFloor {
     (store.getUsableSpace, store.getTotalSpace)
   }
 
-  private def status(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long)): Option[(os.Path, Long, Long)] = {
+  /** Left: the disk could not be inspected. Right(None): at or above the floor. */
+  private def status(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long)): Either[Throwable, Option[(os.Path, Long, Long)]] =
     try {
       val (free, total) = probe(dir)
       val min = floor.floorFor(total)
-      if (free >= min) None else Some((dir, free, min))
-    } catch { case scala.util.control.NonFatal(_) => None }
-  }
+      Right(if (free >= min) None else Some((dir, free, min)))
+    } catch { case scala.util.control.NonFatal(e) => Left(e) }
 }
