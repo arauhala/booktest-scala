@@ -42,6 +42,22 @@ class CleanTmpCases extends TestSuite {
 
 object CleanTmpCases { @volatile var failBad = false }
 
+/** Helper suite: a chain A -> B -> C, where B's value is a path into A's .tmp
+  * and C fails. A is evidence for C's failure even though it is not C's direct
+  * dependency. */
+class CleanTmpChainCases extends TestSuite {
+  def testChainA(t: TestCaseRun): String = {
+    val f = t.tmpDir("state") / "a.txt"; os.write.over(f, "a"); t.tln("a"); f.toString
+  }
+  @DependsOn(Array("testChainA"))
+  def testChainB(t: TestCaseRun, a: String): String = { t.tln("b"); a }
+  @DependsOn(Array("testChainB"))
+  def testChainC(t: TestCaseRun, a: String): Unit = {
+    t.tln(s"a readable: ${os.exists(os.Path(a))}")
+    if (CleanTmpCases.failBad) t.fail("intentional failure")
+  }
+}
+
 /** Meta test: `cleanTmp` (`--clean-tmp`, `BOOKTEST_CLEAN_TMP=1`) is for small
   * disks. On top of the default (a passing case nothing depends on drops its
   * `.tmp`), at the end of the run it removes the `.tmp` and the stored value
@@ -112,6 +128,51 @@ class CleanTmpTest extends TestSuite {
     t.tln(s"consumer alone: ${c.getOrElse("not run")}")
     check(t, "the consumer passes", c.contains(SuccessState.OK))
     check(t, "the producer ran again", r.results.exists(_.testName.endsWith("/producer")))
+  }
+
+  def testAChainKeepsItsEvidence(t: TestCaseRun): Unit = {
+    t.h1("A -> B -> C with C failing: A, which B's value points into, keeps its state")
+    t.tln("Dependents count transitively: re-running C stops at B (its .bin is kept),")
+    t.tln("so A must still be there for B's value to mean anything.")
+    t.tln()
+    val dir = t.tmpDir("chain")
+    CleanTmpCases.failBad = false
+    new TestRunner(config(dir, accept = true, clean = false)).runMultipleSuites(List(new CleanTmpChainCases()))
+    CleanTmpCases.failBad = true
+    val r = try new TestRunner(config(dir, accept = false, clean = true)).runMultipleSuites(List(new CleanTmpChainCases()))
+            finally CleanTmpCases.failBad = false
+    val base = dir / ".out" / "booktest" / "test" / "CleanTmpChainCases"
+    r.results.sortBy(_.testName).foreach(x => t.tln(s"${x.testName.split("/").last}: ${x.successState}"))
+    check(t, "premise: C failed", r.results.exists(x => x.testName.endsWith("/chainC") && x.successState == SuccessState.FAIL))
+    check(t, "A keeps its .tmp", os.exists(base / "chainA.tmp"))
+    check(t, "A keeps its .bin", os.exists(base / "chainA.bin"))
+    check(t, "B keeps its .bin", os.exists(base / "chainB.bin"))
+  }
+
+  def testParallelRunsCleanTheSame(t: TestCaseRun): Unit = {
+    t.h1("-p2 cleans the same way")
+    val dir = t.tmpDir("parallel")
+    CleanTmpCases.failBad = false
+    new TestRunner(config(dir, accept = true, clean = false)).runMultipleSuites(List(new CleanTmpCases()))
+    CleanTmpCases.failBad = true
+    val r = try new TestRunner(config(dir, accept = false, clean = true).copy(threads = 2)).runMultipleSuites(List(new CleanTmpCases()))
+            finally CleanTmpCases.failBad = false
+    def has(f: String) = os.exists(out(dir, f))
+    check(t, "premise: the consumer passed", r.results.exists(x => x.testName.endsWith("/consumer") && x.successState == SuccessState.OK))
+    check(t, "the producer's .tmp is gone", !has("producer.tmp"))
+    check(t, "the passing leaf's log is gone", !has("leaf.log"))
+    check(t, "the failing consumer's producer keeps its .tmp", has("badProducer.tmp"))
+  }
+
+  def testAResourceConsumerAloneRebuildsItsInput(t: TestCaseRun): Unit = {
+    t.h1("A later run of a resource's consumer alone re-runs the removed input")
+    val dir = t.tmpDir("res-later")
+    twoRuns(dir, clean = true)
+    val r = new TestRunner(config(dir, accept = false, clean = false).copy(testFilter = Some("resConsumer")))
+      .runMultipleSuites(List(new CleanTmpCases()))
+    val c = r.results.find(_.testName.endsWith("/resConsumer")).map(_.successState)
+    t.tln(s"resConsumer alone: ${c.getOrElse("not run")}")
+    check(t, "resConsumer passes", c.contains(SuccessState.OK))
   }
 
   def testWithoutTheFlagNothingChanges(t: TestCaseRun): Unit = {
