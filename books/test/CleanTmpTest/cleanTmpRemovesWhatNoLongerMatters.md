@@ -5,7 +5,7 @@
 | ----------- | ----- | ----- | ----- | ----- | 
 | producer    | OK    | false | false | false | 
 | consumer    | OK    | false | true  | false | 
-| badProducer | OK    | true  | true  | false | 
+| badProducer | OK    | true  | true  | true  | 
 | badConsumer | FAIL  | false | false | true  | 
 | leaf        | OK    | false | true  | false | 
 | resInput    | OK    | false | false | false | 
@@ -21,3 +21,5 @@
 [OK] the failing consumer keeps its log
 [OK] the failing consumer's producer keeps its .tmp
 [OK] the failing consumer's producer keeps its .bin
+[OK] the failing consumer's producer keeps its log
+[OK] the passing producer's log is gone
