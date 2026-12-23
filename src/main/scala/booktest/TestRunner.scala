@@ -1860,6 +1860,25 @@ class TestRunner(config: RunConfig = RunConfig()) {
       out.println(s"    Dependency '$depName': ${cached.isDefined}")
     }
     cached.getOrElse {
+      // One auto-run per dependency at a time: under -pN two consumers that both
+      // miss its value would otherwise both run it, writing the same .tmp, .md and
+      // .bin. The second one, once it holds the lock, finds the value the first
+      // produced. (The dependency graph is acyclic, so nested auto-runs of other
+      // dependencies, each under its own lock, cannot deadlock.)
+      val lock = autoRunLocks.computeIfAbsent(s"$suitePath/$depName", _ => new Object)
+      lock.synchronized {
+        loadDependencyValue(depName, suitePath, testRun).getOrElse(autoRunDependency(depName, suitePath, testRun, suiteName, suite))
+      }
+    }
+  }
+
+  private val autoRunLocks = new java.util.concurrent.ConcurrentHashMap[String, Object]()
+
+  private def autoRunDependency(
+    depName: String, suitePath: String, testRun: TestCaseRun,
+    suiteName: String, suite: TestSuite
+  ): Any = {
+    {
       // Auto-run missing dependency (build-system behavior, like Python booktest)
       if (suite != null) {
         val depTestCase = suite.testCases.find(_.name == depName)
