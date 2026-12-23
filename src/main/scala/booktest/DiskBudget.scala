@@ -33,9 +33,10 @@ object DiskFloor {
         case "G" => 1L << 30
         case "T" => 1L << 40
       }
-      val b = try (BigDecimal(n) * mult).setScale(0, BigDecimal.RoundingMode.DOWN).toLongExact
-              catch { case _: ArithmeticException =>
-                throw new IllegalArgumentException(s"--min-free: '$spec' is too large") }
+      val b =
+        try { (BigDecimal(n) * mult).setScale(0, BigDecimal.RoundingMode.DOWN).toLongExact }
+        catch { case _: ArithmeticException =>
+          throw new IllegalArgumentException(s"--min-free: '$spec' is too large") }
       DiskFloor(spec.trim, Some(b), None)
     case Share(n) if n.toDouble < 100 =>
       DiskFloor(spec.trim, None, Some(n.toDouble))

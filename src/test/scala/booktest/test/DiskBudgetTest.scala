@@ -181,7 +181,8 @@ class DiskBudgetTest extends TestSuite {
     val c = r.results.find(_.testName.endsWith("/consumer"))
     t.tln(s"consumer: ${c.map(_.successState).getOrElse("-")}")
     check(t, "the consumer FAILs", c.exists(_.successState == SuccessState.FAIL))
-    check(t, "its report gives the disk budget reason", c.exists(_.diff.exists(_.contains("disk budget"))))
+    // The diff report cuts lines at 60 characters; the case's output has the whole reason.
+    check(t, "its output gives the disk budget reason", c.exists(_.output.contains("disk budget")))
   }
 
   def testAnUninspectableDiskWarnsOnceAndRuns(t: TestCaseRun): Unit = {
