@@ -357,9 +357,13 @@ class TestRunner(config: RunConfig = RunConfig()) {
   private def dropLeafTmp(testCase: TestCase, suiteName: String, suite: TestSuite)(result: TestResult): TestResult = {
     if (!config.keepTmp && suite != null && result.passed && result.successState == SuccessState.OK) {
       val base = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName))
-      if (!hasDependents(testCase.name, suite)) removeQuietly(base / s"${testCase.name}.tmp")
-      // --clean-tmp: a passing case's log has nothing to diagnose.
-      if (config.cleanTmp) removeQuietly(base / s"${testCase.name}.log")
+      if (!hasDependents(testCase.name, suite)) {
+        removeQuietly(base / s"${testCase.name}.tmp")
+        // --clean-tmp: a passing leaf's log has nothing to diagnose. A producer's
+        // log waits for the end-of-run decision: if a dependent fails, it is
+        // part of that failure's evidence.
+        if (config.cleanTmp) removeQuietly(base / s"${testCase.name}.log")
+      }
     }
     result
   }
@@ -416,6 +420,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
             val base = config.outputDir / ".out" / os.RelPath(suitePath)
             removeQuietly(base / s"${producer.name}.tmp")
             removeQuietly(base / s"${producer.name}.bin")
+            removeQuietly(base / s"${producer.name}.log")
           }
         }
       }
