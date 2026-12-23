@@ -52,27 +52,33 @@ object DiskFloor {
   /** None when `dir`'s disk has at least `floor` free; otherwise a one-line
     * reason, which each case that is not started reports. A disk that cannot be
     * inspected is not a reason to stop the run. */
-  def check(dir: os.Path, floor: DiskFloor): Option[String] =
-    status(dir, floor).map { case (p, free, min) =>
+  def check(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long) = fileStore): Option[String] =
+    status(dir, floor, probe).map { case (p, free, min) =>
       s"disk budget: ${human(free)} free under $p, below --min-free ${floor.spec} (${human(min)}); not started"
     }
 
   /** The run-start banner: the same check, with what to do about it. */
-  def banner(dir: os.Path, floor: DiskFloor): Option[String] =
-    status(dir, floor).map { case (p, free, min) =>
+  def banner(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long) = fileStore): Option[String] =
+    status(dir, floor, probe).map { case (p, free, min) =>
       s"disk budget: only ${human(free)} free on the disk of $p, below the floor --min-free ${floor.spec} " +
       s"(${human(min)}). No case will start. Free some space (old books/.out trees are the usual " +
       "suspect) or lower the floor."
     }
 
-  private def status(dir: os.Path, floor: DiskFloor): Option[(os.Path, Long, Long)] = {
+  /** (usable, total) bytes of the disk holding `dir`, or of its nearest
+    * existing parent. */
+  val fileStore: os.Path => (Long, Long) = dir => {
+    var p = dir
+    while (!os.exists(p) && p != os.root) p = p / os.up
+    val store = java.nio.file.Files.getFileStore(p.toNIO)
+    (store.getUsableSpace, store.getTotalSpace)
+  }
+
+  private def status(dir: os.Path, floor: DiskFloor, probe: os.Path => (Long, Long)): Option[(os.Path, Long, Long)] = {
     try {
-      var p = dir
-      while (!os.exists(p) && p != os.root) p = p / os.up
-      val store = java.nio.file.Files.getFileStore(p.toNIO)
-      val free = store.getUsableSpace
-      val min = floor.floorFor(store.getTotalSpace)
-      if (free >= min) None else Some((p, free, min))
+      val (free, total) = probe(dir)
+      val min = floor.floorFor(total)
+      if (free >= min) None else Some((dir, free, min))
     } catch { case scala.util.control.NonFatal(_) => None }
   }
 }

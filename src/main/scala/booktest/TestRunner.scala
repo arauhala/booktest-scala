@@ -53,6 +53,9 @@ case class RunConfig(
   // --min-free / BOOKTEST_MIN_FREE: a case does not start while the disk under
   // outputDir has less free space than this (see DiskFloor). None: no check.
   minFree: Option[DiskFloor] = sys.env.get("BOOKTEST_MIN_FREE").filter(_.trim.nonEmpty).map(DiskFloor.parse),
+  // How free space is read: (usable, total) bytes of the disk under a path.
+  // A hook for tests, which cannot fill a real disk.
+  diskProbe: os.Path => (Long, Long) = DiskFloor.fileStore,
   cacheDir: Option[Path] = None,  // default: <snapshotDir>/_cache entries
   // --trace / BOOKTEST_TRACE=1: also write the structured event log to
   // <outputDir>/.booktest.log. The runner always keeps a bounded
@@ -331,7 +334,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     * with the reason. Inside withCache, so a cache hit (which writes nothing)
     * is never refused; on both execution paths, and on a dependency's auto-run. */
   private def withDiskBudget(testCase: TestCase, suiteName: String)(run: () => TestResult): TestResult =
-    config.minFree.flatMap(DiskFloor.check(config.outputDir, _)) match {
+    config.minFree.flatMap(DiskFloor.check(config.outputDir, _, config.diskProbe)) match {
       case None => run()
       case Some(msg) =>
         TestResult(testName = s"${config.getSuitePath(suiteName)}/${testCase.name}",
@@ -729,7 +732,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     out.println()
 
     // Said once, up front: below the floor every case will be refused.
-    config.minFree.flatMap(DiskFloor.banner(config.outputDir, _)).foreach { msg =>
+    config.minFree.flatMap(DiskFloor.banner(config.outputDir, _, config.diskProbe)).foreach { msg =>
       out.println(LightRed(msg))
       out.println()
     }
