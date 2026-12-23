@@ -50,6 +50,10 @@ case class RunConfig(
   // OK and that nothing depends on has its `.tmp` removed as soon as it finishes
   // (see TestRunner.dropLeafTmp). --keep-tmp or BOOKTEST_KEEP_TMP=1 turns that off.
   keepTmp: Boolean = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0"),
+  // --clean-tmp / BOOKTEST_CLEAN_TMP=1, for small disks: also remove, at the end
+  // of the run, the .tmp and .bin of producers that passed with all their
+  // dependents, and the log of every passing case (see TestRunner.cleanAfterRun).
+  cleanTmp: Boolean = sys.env.get("BOOKTEST_CLEAN_TMP").exists(v => v.nonEmpty && v != "0"),
   cacheDir: Option[Path] = None,  // default: <snapshotDir>/_cache entries
   // --trace / BOOKTEST_TRACE=1: also write the structured event log to
   // <outputDir>/.booktest.log. The runner always keeps a bounded
