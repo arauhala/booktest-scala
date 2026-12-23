@@ -68,9 +68,33 @@ case class RunResult(
   passedTests: Int,
   failedTests: Int,
   results: List[TestResult],
-  totalDurationMs: Long = 0
+  totalDurationMs: Long = 0,
+  warningsReport: Option[os.Path] = None,  // .out/warnings.md, when the run wrote one
+  // Warnings of cases this run skipped (cache, -c), from the previous report:
+  // not re-checked, but not forgotten either.
+  staleWarnings: List[(String, Warning)] = Nil
 ) {
   def success: Boolean = failedTests == 0
+
+  /** Every warning of the run, with the full name of the case that raised it. */
+  def warnings: List[(String, Warning)] = results.flatMap(r => r.warnings.map(r.testName -> _))
+
+  /** Warnings never change success; they are listed after the verdict. */
+  private def printWarnings(out: java.io.PrintStream): Unit = {
+    val ws = warnings
+    if (ws.nonEmpty) {
+      val where = warningsReport.fold("")(p => s" (report: $p)")
+      out.println()
+      out.println(LightYellow(s"${WarningsReport.countText(ws.size)}$where:"))
+      out.println()
+      ws.foreach { case (name, w) => out.println(s"  $name - ${LightYellow(w.message)}") }
+    }
+    if (staleWarnings.nonEmpty) {
+      out.println()
+      out.println(LightYellow(s"${WarningsReport.countText(staleWarnings.size)} from an earlier run on skipped cases, not re-checked" +
+        warningsReport.fold("")(p => s" (report: $p)")))
+    }
+  }
 
   def summary: String = {
     if (success) {
@@ -90,6 +114,7 @@ case class RunResult(
     out.println()
     if (success) {
       out.println(summary)
+      printWarnings(out)
     } else {
       out.println(s"$summary:")
       out.println()
@@ -100,6 +125,7 @@ case class RunResult(
         }
         out.println(s"  ${r.testName} - $status")
       }
+      printWarnings(out)
     }
   }
 }
@@ -122,6 +148,11 @@ object TestRunner {
 }
 
 class TestRunner(config: RunConfig = RunConfig()) {
+  /** ", 2 warnings" after a case's verdict, or nothing. */
+  private def warnSuffix(r: TestResult): String = warnSuffix(r.warnings)
+  private def warnSuffix(ws: Seq[Warning]): String =
+    if (ws.isEmpty) "" else s", ${LightYellow(WarningsReport.countText(ws.size))}"
+
   private val dependencyCache = new DependencyCache()
   private val resourceManager = ResourceManager.fromEnv()
   /** Always-on bounded ring buffer of trace events; used to attach a
@@ -236,7 +267,9 @@ class TestRunner(config: RunConfig = RunConfig()) {
   }
 
   /** Run a single suite (without continue mode filtering).
-    * For continue mode support, use runMultipleSuites instead.
+    * For continue mode support, use runMultipleSuites instead. Only
+    * runMultipleSuites writes the run's `.out/warnings.md` / `warnings.json`;
+    * here the warnings are in the returned results only.
     */
   def runSuite(suite: TestSuite): RunResult = {
     // Mirror the runMultipleSuites pre-pass for the single-suite path,
@@ -373,8 +406,11 @@ class TestRunner(config: RunConfig = RunConfig()) {
     if (claimed) {
       // Proven unnecessary: this exact input hash already passed.
       if (config.verbose) config.output.println(s"$fullName CACHED")
-      return TestResult(testName = fullName, passed = true, successState = SuccessState.OK,
-                        output = "", diff = None, durationMs = 0)
+      // Named like every executed case (suite PATH, not class name), so reports
+      // and the warnings carried forward for skipped cases line up with it.
+      return TestResult(testName = s"${config.getSuitePath(suiteName)}/${testCase.name}",
+                        passed = true, successState = SuccessState.OK,
+                        output = "", diff = None, durationMs = 0, skipped = true)
     }
 
     if (config.requireCache) {
@@ -538,11 +574,11 @@ class TestRunner(config: RunConfig = RunConfig()) {
         // Verbose mode: show test output content like Python
         printVerboseOutput(testRun)
         if (result.passed) {
-          out.println(s"$fullTestName ${LightGreen("ok")} ${duration} ms.")
+          out.println(s"$fullTestName ${LightGreen("ok")} ${duration} ms.${warnSuffix(result)}")
           out.println()
           InteractiveResponse.Reject
         } else {
-          out.println(s"$fullTestName ${LightYellow("DIFF")} ${duration} ms.")
+          out.println(s"$fullTestName ${LightYellow("DIFF")} ${duration} ms.${warnSuffix(result)}")
           // Show diff inline in verbose mode
           result.diff.foreach { diff =>
             out.println()
@@ -559,16 +595,16 @@ class TestRunner(config: RunConfig = RunConfig()) {
       } else if (config.summaryMode) {
         // Python-style: show status inline, collect diffs for end
         if (result.passed) {
-          out.println(s"${LightGreen("ok")} ${duration} ms")
+          out.println(s"${LightGreen("ok")} ${duration} ms${warnSuffix(result)}")
         } else {
-          out.println(s"${LightYellow("DIFF")} ${duration} ms")
+          out.println(s"${LightYellow("DIFF")} ${duration} ms${warnSuffix(result)}")
         }
         InteractiveResponse.Reject
       } else if (!result.passed) {
         SnapshotManager.printTestResult(result, config.interactive,
           testRun.snapshotFile, testRun.outFile, testRun.logFile)
       } else {
-        out.println(s"${duration} ms")
+        out.println(s"${duration} ms${warnSuffix(result)}")
         InteractiveResponse.Reject
       }
 
@@ -637,12 +673,12 @@ class TestRunner(config: RunConfig = RunConfig()) {
         if (config.verbose) {
           // Print test output in verbose mode
           printVerboseOutput(testRun)
-          out.println(s"$suiteName/${testCase.name} ${LightRed("FAIL")} ${duration} ms.")
+          out.println(s"$suiteName/${testCase.name} ${LightRed("FAIL")} ${duration} ms.${warnSuffix(testRun.warnings)}")
           out.println()
           out.println(LightRed(errorMessage))
           out.println()
         } else {
-          out.println(s"FAILED in ${duration} ms")
+          out.println(s"FAILED in ${duration} ms${warnSuffix(testRun.warnings)}")
         }
 
         snapshotResult.copy(
@@ -717,7 +753,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
           testName = report.testName,
           passed = true,
           output = "",
-          durationMs = report.durationMs
+          durationMs = report.durationMs,
+          skipped = true
         )
       }
     } else {
@@ -834,12 +871,24 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // End-of-run live-resource summary (verbose only).
     if (config.verbose) printLiveResourceSummary()
 
+    // Rewritten every run, empty when there were none: a stale report from an
+    // earlier run must never be read as this run's.
+    val warningsReport = config.outputDir / ".out" / "warnings.md"
+    val skippedNames = finalResults.filter(_.skipped).map(_.testName).toSet
+    val staleWarnings = WarningsReport.previous(config.outputDir / ".out", skippedNames)
+    try WarningsReport.write(config.outputDir / ".out",
+      finalResults.flatMap(r => r.warnings.map(r.testName -> _)), staleWarnings,
+      config.threads, totalTests, skippedNames.size)
+    catch { case NonFatal(e) => out.println(s"warning: could not write $warningsReport: ${e.getMessage}") }
+
     RunResult(
       totalTests = totalTests,
       passedTests = finalPassedCount,
       failedTests = finalFailedCount,
       results = finalResults,
-      totalDurationMs = totalDuration
+      totalDurationMs = totalDuration,
+      warningsReport = Some(warningsReport),
+      staleWarnings = staleWarnings
     )
   }
 
@@ -1443,9 +1492,9 @@ class TestRunner(config: RunConfig = RunConfig()) {
               } else if (config.verbose) {
                 printVerboseResultOutput(result)
                 if (result.passed) {
-                  out.println(s"${result.testName} ${LightGreen("ok")} ${result.durationMs} ms.")
+                  out.println(s"${result.testName} ${LightGreen("ok")} ${result.durationMs} ms.${warnSuffix(result)}")
                 } else {
-                  out.println(s"${result.testName} ${LightYellow("DIFF")} ${result.durationMs} ms.")
+                  out.println(s"${result.testName} ${LightYellow("DIFF")} ${result.durationMs} ms.${warnSuffix(result)}")
                   result.diff.foreach { diff =>
                     out.println()
                     out.println(diff)
@@ -1454,10 +1503,10 @@ class TestRunner(config: RunConfig = RunConfig()) {
                 out.println()
                 result
               } else if (result.passed) {
-                out.println(s"  ${result.testName}..${LightGreen("ok")} ${result.durationMs} ms")
+                out.println(s"  ${result.testName}..${LightGreen("ok")} ${result.durationMs} ms${warnSuffix(result)}")
                 result
               } else {
-                out.println(s"  ${result.testName}..${LightYellow("DIFF")} ${result.durationMs} ms")
+                out.println(s"  ${result.testName}..${LightYellow("DIFF")} ${result.durationMs} ms${warnSuffix(result)}")
                 result
               }
 
@@ -1624,7 +1673,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
             diff = Some(
               s"Test '${testCase.name}' failed with exception: ${e.getMessage}\n" +
               TestRunner.formatStackTrace(e)),
-            durationMs = duration),
+            durationMs = duration,
+            warnings = testRun.warnings),
           testCase.dependencies)
         finalResult = Some(errResult)
         errResult

@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Warnings: flag a suspicious number without failing the case
+
+Performance numbers under `-pN`, GC pauses and other load are too noisy to
+assert on, so they were written as info lines, where a regression is invisible
+unless someone reads every book. A warning keeps the run green and the book
+stable while making the number impossible to miss:
+
+- `t.warnOver(label, value, max, unit)` / `t.warnUnder(label, value, min, unit)`:
+  write `label: value unit` as an info line, and warn when the threshold is
+  crossed (the line then ends in `(WARNING: over 250 ms)`).
+- `t.warnln(condition, message)`: like `assertln`, but warns instead of failing.
+- `t.warn(message)`: a free-form warning; writes nothing into the book.
+
+None of these changes the number of lines in the book (newlines in warning text
+become spaces), so a warning never turns into a DIFF. A value that is not a
+number always warns. The console counts warnings after each verdict (`ok 120 ms,
+2 warnings`) and lists them after the summary. Every run rewrites
+`books/.out/warnings.md` and `warnings.json` (empty when there were none) with
+each warning's case, message, value and threshold, and the run's time, thread
+count and JVM, for a person or an agent to follow up. Cases skipped by the
+result cache or `-c` keep their previous warnings in the report, marked as not
+re-checked. `TestResult.warnings` and `RunResult.warnings` carry them in code.
+
+Behaviour change: a cache hit's result is now named by path, like an executed
+case (`booktest/test/Suite/case`, not `booktest.test.Suite/case`), in
+`TestResult.testName`, the summary and the case reports. Scripts that parse
+result names see one form for every case.
+
 ### Output that disappears at the end of a section or of the book is a DIFF
 
 A snapshot did not notice output that went missing in two places:

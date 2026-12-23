@@ -39,7 +39,9 @@ case class TestResult(
   diff: Option[String] = None,
   returnValue: Option[Any] = None,
   durationMs: Long = 0,
-  testRun: Option[TestCaseRun] = None
+  testRun: Option[TestCaseRun] = None,
+  warnings: Seq[Warning] = Nil,  // raised by the case; never affect the verdict
+  skipped: Boolean = false       // not run: a result-cache hit or a -c skip
 )
 
 object SnapshotManager {
@@ -91,7 +93,8 @@ object SnapshotManager {
       successState = successState,
       output = testOutput,
       snapshot = snapshot,
-      diff = diff
+      diff = diff,
+      warnings = testRun.warnings
     )
   }
 

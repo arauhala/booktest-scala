@@ -1116,6 +1116,70 @@ class TestCaseRun(
     }
   }
 
+  // ============ Warnings ============
+  // A warning flags a suspicious result without failing the case. None of these
+  // change the number of lines in the book, so the book stays stable whether a
+  // warning fires or not (a line that appears only when something is slow would
+  // itself be a DIFF). The run collects every warning into one report.
+
+  private val _warnings = scala.collection.mutable.ArrayBuffer[Warning]()
+
+  /** The warnings this case raised, in order. */
+  def warnings: Seq[Warning] = _warnings.synchronized(_warnings.toList)
+
+  private def addWarning(w: Warning): Unit = _warnings.synchronized(_warnings += w)
+
+  // Text that goes into the book must stay on one line: a newline in a message,
+  // label or unit would add book lines only when the warning fires, and the
+  // varying line count would itself be a DIFF.
+  private def oneLine(s: String): String = s.replaceAll("[\\r\\n]+", " ")
+
+  /** Raise a free-form warning. Writes nothing into the book: it goes to the
+    * console, the case's report and the run's warnings report. */
+  def warn(message: String): TestCaseRun = {
+    addWarning(Warning(oneLine(message), kind = "note"))
+    this
+  }
+
+  /** Like `assertln`, but a false condition warns instead of failing: writes an
+    * info line, "ok" or "WARNING: message", and raises the warning. */
+  def warnln(condition: Boolean, message: String): TestCaseRun = {
+    if (condition) iln("ok")
+    else {
+      val m = oneLine(message)
+      addWarning(Warning(m, kind = "check"))
+      iln(s"WARNING: $m")
+    }
+  }
+
+  /** Write `label: value unit` as an info line and warn if the value is over
+    * `max`, or not a number. For latencies, durations, memory: lower is better.
+    * The unit gets a separating space unless it is empty, starts with one or is "%". */
+  def warnOver(label: String, value: Double, max: Double, unit: String = ""): TestCaseRun =
+    warnThreshold(label, value, max, unit, crossed = value > max, "over")
+
+  /** Write `label: value unit` as an info line and warn if the value is under
+    * `min`, or not a number (a 0/0 throughput must not pass silently). For
+    * throughput, hit rates, accuracy: higher is better. */
+  def warnUnder(label: String, value: Double, min: Double, unit: String = ""): TestCaseRun =
+    warnThreshold(label, value, min, unit, crossed = value < min, "under")
+
+  private def warnThreshold(rawLabel: String, value: Double, threshold: Double, rawUnit: String,
+                            crossed: Boolean, side: String): TestCaseRun = {
+    import WarningsReport.fmt
+    val label = oneLine(rawLabel).trim
+    val u = oneLine(rawUnit).stripTrailing
+    val unit = if (u.isEmpty || u.head.isWhitespace || u == "%") u else " " + u
+    val line = s"$label: ${fmt(value)}$unit"
+    if (crossed || value.isNaN) {
+      val message =
+        if (value.isNaN) s"$label is not a number (threshold: $side ${fmt(threshold)}$unit)"
+        else s"$label ${fmt(value)}$unit is $side the threshold ${fmt(threshold)}$unit"
+      addWarning(Warning(message, Some(label), Some(value), Some(threshold), Some(unit.trim).filter(_.nonEmpty), side))
+      iln(s"$line (WARNING: $side ${fmt(threshold)}$unit)")
+    } else iln(line)
+  }
+
   /** Assert condition, output result as info line. Does not throw.
     * Matches Python booktest: iln("ok") on success, fln("FAILED") on failure. */
   def assertln(condition: Boolean): TestCaseRun = {

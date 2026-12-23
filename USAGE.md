@@ -46,6 +46,10 @@ class MyTests extends TestSuite {
 | `t.key(key, value)` | Labeled key-value pair | Yes |
 | `t.assertln(condition)` | Assert and output OK/FAILED | Yes |
 | `t.assertln(label, cond)` | Assert with label | Yes |
+| `t.warnOver(label, value, max, unit)` | Info line `label: value`; warns if over `max` | Info-only |
+| `t.warnUnder(label, value, min, unit)` | Info line `label: value`; warns if under `min` | Info-only |
+| `t.warnln(condition, message)` | Info line `ok` or `WARNING: message`; warns if false | Info-only |
+| `t.warn(message)` | Warning only; writes nothing into the book | No |
 | `t.fail(msg)` | Mark test as failed (no exception) | N/A |
 | `t.f(text)` | Fail content — always marks test failed | Yes |
 | `t.fln(text)` | Fail content with newline | Yes |
@@ -285,6 +289,48 @@ class PerfTests extends TestSuite {
   }
 }
 ```
+
+### Warnings (performance regressions)
+
+Timing under `-pN`, GC pauses and other load is too noisy to fail a test on,
+but a large drop should still be seen. A **warning** flags a result without
+failing the case:
+
+```scala
+def testIndexing(t: TestCaseRun): Unit = {
+  val (ms, rows) = t.ms(buildIndex())
+  t.warnUnder("throughput", rows / ms.toDouble, 10.0, "k/s")  // higher is better
+  t.warnOver("p95", p95Ms, 250, "ms")                         // lower is better
+  t.warnln(hitRate > 0.9, "cache hit rate dropped")
+  if (gcPauses > 3) t.warn(s"$gcPauses GC pauses during the run")
+}
+```
+
+- A warning never changes the verdict: the case stays OK, the run stays green.
+- The book stays stable. `warnOver`/`warnUnder` always write one info line
+  (`p95: 812 ms`, plus ` (WARNING: over 250 ms)` when crossed), `warnln` always
+  writes one (`ok` or `WARNING: ...`), and `warn` writes none. A line that only
+  appears when something is slow would itself be a DIFF. Newlines in a label,
+  unit or message become spaces for the same reason.
+- A value that is not a number (say, a 0/0 throughput) always warns.
+- The unit gets a separating space (`"ms"` prints `812 ms`), unless it is
+  empty, starts with a space or is `%`.
+- The console shows a count after the verdict (`ok 120 ms, 2 warnings`) and
+  lists every warning after the summary.
+- Every run rewrites `books/.out/warnings.md` and `books/.out/warnings.json`
+  (empty when there were none): each warning with its case path, message,
+  `kind` (`over`, `under`, `check` or `note`), label, value, threshold and unit,
+  plus the run's time, thread count and JVM, and a format `version`. NaN and
+  infinite values are written as strings. They
+  are meant for a person or an agent to read after the run. A warning that does
+  not reproduce when its case is re-run alone (`-p1`) was likely noise.
+- `TestResult.warnings` and `RunResult.warnings` expose them to code.
+- A case skipped by the result cache (`-C`) or by `-c` does not run, so it
+  cannot re-raise its warnings. The report carries its warnings from the
+  previous report forward with `"stale": true` ("not re-checked") rather than
+  dropping them. A warning does not stop a case from being cached.
+- Only a full run (`runMultipleSuites`, which the CLI uses) writes the report
+  files; `runSuite` returns the warnings in its results only.
 
 ### Tests with Dependencies
 
