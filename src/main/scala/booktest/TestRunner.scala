@@ -54,6 +54,12 @@ case class RunConfig(
   // of the run, the .tmp and .bin of producers that passed with all their
   // dependents, and the log of every passing case (see TestRunner.cleanAfterRun).
   cleanTmp: Boolean = sys.env.get("BOOKTEST_CLEAN_TMP").exists(v => v.nonEmpty && v != "0"),
+  // --min-free / BOOKTEST_MIN_FREE: a case does not start while the disk under
+  // outputDir has less free space than this (see DiskFloor). None: no check.
+  minFree: Option[DiskFloor] = sys.env.get("BOOKTEST_MIN_FREE").filter(_.trim.nonEmpty).map(DiskFloor.parse),
+  // How free space is read: (usable, total) bytes of the disk under a path.
+  // A hook for tests, which cannot fill a real disk.
+  diskProbe: os.Path => (Long, Long) = DiskFloor.fileStore,
   cacheDir: Option[Path] = None,  // default: <snapshotDir>/_cache entries
   // --trace / BOOKTEST_TRACE=1: also write the structured event log to
   // <outputDir>/.booktest.log. The runner always keeps a bounded
@@ -330,7 +336,46 @@ class TestRunner(config: RunConfig = RunConfig()) {
   /** @param valueNeeded a consumer is waiting for this case's return value: a
     *                    cache hit cannot supply it when its `.bin` is missing. */
   private def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite, valueNeeded: Boolean): TestResult =
-    withCache(testCase, suiteName, valueNeeded)(() => dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite)))
+    withCache(testCase, suiteName, valueNeeded)(() => withDiskBudget(testCase, suiteName)(() =>
+      dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite))))
+
+  /** Do not start a case on a disk below the `--min-free` floor: FAIL it at once
+    * with the reason. Inside withCache, so a cache hit (which writes nothing)
+    * is never refused; on both execution paths, and on a dependency's auto-run. */
+  private def withDiskBudget(testCase: TestCase, suiteName: String)(run: () => TestResult): TestResult =
+    config.minFree.flatMap(diskBudgetRefusal) match {
+      case None => run()
+      case Some(msg) =>
+        releaseUnstarted(testCase, suiteName)
+        TestResult(testName = s"${config.getSuitePath(suiteName)}/${testCase.name}",
+          passed = false, successState = SuccessState.FAIL, output = "", diff = Some(msg), durationMs = 0,
+          notStarted = true)
+    }
+
+  /** The refusal message when the disk is below the floor. A disk that cannot
+    * be inspected does not stop the run, but says so, once. */
+  private def diskBudgetRefusal(floor: DiskFloor): Option[String] =
+    DiskFloor.check(config.outputDir, floor, config.diskProbe) match {
+      case Right(refusal) => refusal
+      case Left(err) =>
+        if (diskProbeWarned.compareAndSet(false, true))
+          out.println(LightYellow(s"warning: could not check free space under ${config.outputDir} " +
+            s"(${err.getClass.getSimpleName}: ${err.getMessage}); --min-free ${floor.spec} is not enforced"))
+        None
+    }
+  private val diskProbeWarned = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /** Consumers whose live-resource reservations the pre-pass made, by
+    * `suitePath/case`. A case that ends without running (cache hit, refusal)
+    * never reaches the release in the execution path's `finally`, so it
+    * releases here; only what was reserved, and only once. */
+  private val reservedConsumers = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  private def releaseUnstarted(testCase: TestCase, suiteName: String): Unit =
+    if (reservedConsumers.remove(s"${config.getSuitePath(suiteName)}/${testCase.name}"))
+      liveResources.transitiveResourceClosure(testCase.dependencies).foreach { name =>
+        liveResources.release(name, testCase.name, failed = false, invalidateOnFail = false)
+      }
 
   /** Whether anything can read `name`'s `.tmp` after it finishes: a case of the
     * suite that declares it as a dependency, or a live resource built from its
@@ -452,7 +497,9 @@ class TestRunner(config: RunConfig = RunConfig()) {
       // against the claim. Deliberately does not write or refresh cache entries — an
       // oracle that also produces the thing it audits is not an oracle.
       val real = run()
-      if (claimed && !real.passed) {
+      // A case refused before it started (disk budget) did not run: it says
+      // nothing about its entry, and must not delete it or blame the key.
+      if (claimed && !real.passed && !real.notStarted) {
         // The cache would have skipped a case that does not pass. That is the
         // failure this mode exists to catch, and it is louder than the test
         // failure itself: it means the KEY is wrong, not just this case.
@@ -480,6 +527,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     if (claimed && !binMissing) {
       // Proven unnecessary: this exact input hash already passed.
       if (config.verbose) config.output.println(s"$fullName CACHED")
+      releaseUnstarted(testCase, suiteName)
       // Named like every executed case (suite PATH, not class name), so reports
       // and the warnings carried forward for skipped cases line up with it.
       return TestResult(testName = s"${config.getSuitePath(suiteName)}/${testCase.name}",
@@ -492,6 +540,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // value. (Under --require-cache a consumer that misses is refused before it
     // resolves anything, so today this is not reached; it stays correct if it is.)
     if (config.requireCache && !(claimed && binMissing)) {
+      releaseUnstarted(testCase, suiteName)
       return TestResult(testName = fullName, passed = false, successState = SuccessState.FAIL,
                         output = "",
                         // The suggested command MUST carry the cache flag: without
@@ -773,6 +822,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
       // consumer (in dep order — nested last). Direct dep gets the
       // failure flag so SharedWithReset / invalidate-on-fail trigger;
       // transitive nested deps don't need that signal.
+      reservedConsumers.remove(fullTestName)
       val reach = liveResources.transitiveResourceClosure(testCase.dependencies)
       val direct = testCase.dependencies.toSet
       reach.foreach { name =>
@@ -790,6 +840,12 @@ class TestRunner(config: RunConfig = RunConfig()) {
     out.println()
     out.println("# test results:")
     out.println()
+
+    // Said once, up front: below the floor every case will be refused.
+    config.minFree.flatMap(f => DiskFloor.banner(config.outputDir, f, config.diskProbe).toOption.flatten).foreach { msg =>
+      out.println(LightRed(msg))
+      out.println()
+    }
 
     // Register live-resource declarations from every suite so dep resolution
     // can detect "this dep name is a live resource, not a test cache".
@@ -857,6 +913,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
         // test's direct deps gets +1 on its refcount, so nested
         // resources stay alive across all transitive consumers.
         val reach = liveResources.transitiveResourceClosure(tc.dependencies)
+        if (reach.nonEmpty) reservedConsumers.add(s"$suitePath/${tc.name}")
         reach.foreach { name =>
           liveResources.reserve(name, tc.name)
           reachableLiveResources += name
@@ -1481,7 +1538,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
                   }
                 try {
                   val result =
-                    withCache(testCase, suiteName)(() => dropLeafTmp(testCase, suiteName, suite)(executeTestSilently(testCase, suiteName, suite)))
+                    withCache(testCase, suiteName)(() => withDiskBudget(testCase, suiteName)(() =>
+                      dropLeafTmp(testCase, suiteName, suite)(executeTestSilently(testCase, suiteName, suite))))
                   report(result)
                 } catch {
                   case NonFatal(rawErr) =>
@@ -1776,6 +1834,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
       // consumer (in dep order — nested last). Direct dep gets the
       // failure flag so SharedWithReset / invalidate-on-fail trigger;
       // transitive nested deps don't need that signal.
+      reservedConsumers.remove(fullTestName)
       val reach = liveResources.transitiveResourceClosure(testCase.dependencies)
       val direct = testCase.dependencies.toSet
       reach.foreach { name =>
@@ -1960,7 +2019,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
               }
             } else {
               throw new IllegalStateException(
-                s"Dependency '$depName' failed when auto-run for test '${testRun.testName}'")
+                s"Dependency '$depName' failed when auto-run for test '${testRun.testName}'" +
+                  depResult.diff.fold("")(d => s": $d"))
             }
           case None =>
             throw new IllegalStateException(

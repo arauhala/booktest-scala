@@ -24,6 +24,23 @@ nothing, so it returned no value, and the producer's `.bin` was not on disk.
 Now a producer whose value a consumer needs, and whose `.bin` is missing, runs
 for real. A producer nobody needs a value from stays a cache hit.
 
+### `--min-free`: do not start a case on a nearly full disk
+
+A run that fills its disk fails a case somewhere arbitrary, leaves half-written
+output, and takes the next job on the box down with it. With `--min-free 10G`
+(or `BOOKTEST_MIN_FREE=10G`; also `512M`, `1T`, plain bytes or `5%` of the
+disk; `--min-free=10G` works too), the runner checks the free space under the
+output directory before each case starts. Below the floor the case is not started and FAILs at once with
+`disk budget: 3.1 GiB free under ..., below --min-free 10G (10.0 GiB); not
+started`, and the run prints the reason once up front. A run started on a full
+disk fails in seconds and says why. A result-cache hit writes nothing and is
+never refused, and under `--verify-cache` a refused case leaves its cache entry
+alone (it did not run, so it proves nothing about the key). A refused case
+releases its live-resource reservations, as a cache hit now does too. If the
+disk cannot be inspected, the run warns once and goes on. The check runs only
+when a case starts and reserves nothing: under `-pN`, set the floor to cover the
+largest case's writes times N. Off by default.
+
 ### Warnings: flag a suspicious number without failing the case
 
 Performance numbers under `-pN`, GC pauses and other load are too noisy to

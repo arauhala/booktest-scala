@@ -32,6 +32,7 @@ object BooktestMain {
     var verifyCache = false
     var keepTmp = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0")
     var cleanTmp = sys.env.get("BOOKTEST_CLEAN_TMP").exists(v => v.nonEmpty && v != "0")
+    var minFree: Option[String] = sys.env.get("BOOKTEST_MIN_FREE").filter(_.trim.nonEmpty)
     var garbageMode = false  // --garbage: list orphan files
     var cleanMode = false  // --clean: remove orphan files and temp directories
     var rootOverride: Option[String] = None  // --root: package prefix to strip from paths
@@ -65,6 +66,11 @@ object BooktestMain {
         case "--require-cache" => requireCache = true  // MISS FAILS with instructions (CI)
         case "--keep-tmp" => keepTmp = true          // keep every case's .tmp (default: drop a passing leaf's)
         case "--clean-tmp" => cleanTmp = true        // small disks: also drop passing producers' .tmp/.bin and passing logs
+        case "--min-free" =>                          // don't start a case below this much free disk
+          i += 1
+          if (i >= args.length) throw new IllegalArgumentException("--min-free needs a size, e.g. --min-free 10G")
+          minFree = Some(args(i))
+        case a if a.startsWith("--min-free=") => minFree = Some(a.stripPrefix("--min-free="))
         case "--verify-cache" => verifyCache = true    // run everything; audit what the cache claims
         case "--garbage" => garbageMode = true  // List orphan files in books/
         case "--clean" => cleanMode = true  // Remove orphan files and .tmp directories
@@ -191,6 +197,7 @@ object BooktestMain {
       verifyCache = verifyCache,
       keepTmp = keepTmp,
       cleanTmp = cleanTmp,
+      minFree = minFree.map(DiskFloor.parse),
       trace = traceFlag
     )
 

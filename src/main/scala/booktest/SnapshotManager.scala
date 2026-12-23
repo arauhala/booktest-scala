@@ -41,7 +41,8 @@ case class TestResult(
   durationMs: Long = 0,
   testRun: Option[TestCaseRun] = None,
   warnings: Seq[Warning] = Nil,  // raised by the case; never affect the verdict
-  skipped: Boolean = false       // not run: a result-cache hit or a -c skip
+  skipped: Boolean = false,      // not run: a result-cache hit or a -c skip
+  notStarted: Boolean = false    // refused before it started (disk budget): says nothing about the case
 )
 
 object SnapshotManager {
