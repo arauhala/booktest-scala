@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.17 (2026-12-23)
 
 ### `--clean-tmp`: free disk on small machines
 
