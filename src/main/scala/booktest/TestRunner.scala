@@ -50,6 +50,10 @@ case class RunConfig(
   // OK and that nothing depends on has its `.tmp` removed as soon as it finishes
   // (see TestRunner.dropLeafTmp). --keep-tmp or BOOKTEST_KEEP_TMP=1 turns that off.
   keepTmp: Boolean = sys.env.get("BOOKTEST_KEEP_TMP").exists(v => v.nonEmpty && v != "0"),
+  // --clean-tmp / BOOKTEST_CLEAN_TMP=1, for small disks: also remove, at the end
+  // of the run, the .tmp and .bin of producers that passed with all their
+  // dependents, and the log of every passing case (see TestRunner.cleanAfterRun).
+  cleanTmp: Boolean = sys.env.get("BOOKTEST_CLEAN_TMP").exists(v => v.nonEmpty && v != "0"),
   cacheDir: Option[Path] = None,  // default: <snapshotDir>/_cache entries
   // --trace / BOOKTEST_TRACE=1: also write the structured event log to
   // <outputDir>/.booktest.log. The runner always keeps a bounded
@@ -351,18 +355,76 @@ class TestRunner(config: RunConfig = RunConfig()) {
     * unknown, so the `.tmp` is kept. Before this, every case's `.tmp` (whole
     * databases, for some suites) stayed to the end of the run and could fill the disk. */
   private def dropLeafTmp(testCase: TestCase, suiteName: String, suite: TestSuite)(result: TestResult): TestResult = {
-    if (!config.keepTmp && suite != null && result.passed &&
-        result.successState == SuccessState.OK && !hasDependents(testCase.name, suite)) {
-      val tmp = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName)) / s"${testCase.name}.tmp"
-      // Cleanup is housekeeping: a failure (a lingering writer, an open engine)
-      // keeps the .tmp, never changes the verdict, never aborts the run.
-      try { if (os.exists(tmp)) os.remove.all(tmp) }
-      catch {
-        case NonFatal(e) =>
-          config.output.println(s"warning: could not remove $tmp, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
+    if (!config.keepTmp && suite != null && result.passed && result.successState == SuccessState.OK) {
+      val base = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName))
+      if (!hasDependents(testCase.name, suite)) {
+        removeQuietly(base / s"${testCase.name}.tmp")
+        // --clean-tmp: a passing leaf's log has nothing to diagnose. A producer's
+        // log waits for the end-of-run decision: if a dependent fails, it is
+        // part of that failure's evidence.
+        if (config.cleanTmp) removeQuietly(base / s"${testCase.name}.log")
       }
     }
     result
+  }
+
+  /** Cleanup is housekeeping: a failure (a lingering writer, an open engine)
+    * keeps the file, never changes a verdict, never aborts the run. */
+  private def removeQuietly(p: os.Path): Unit =
+    try { if (os.exists(p)) os.remove.all(p) }
+    catch {
+      case NonFatal(e) =>
+        config.output.println(s"warning: could not remove $p, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
+    }
+
+  /** --clean-tmp, at the end of the run (every live resource is closed by then,
+    * so none still reads its input's files): remove the `.tmp` and `.bin` of each
+    * producer that has a result in this run, passed, and whose dependents in this
+    * run all passed. Dependents count TRANSITIVELY, through cases and live
+    * resources: in A -> B -> C with C failing, B's value may point into A's
+    * `.tmp`, and re-running C stops at B, so A is evidence too. A dependent
+    * that did not run in this run does not block. A later run that needs its value finds no `.bin` and re-runs
+    * it. A producer with a failing or differing dependent keeps everything: its
+    * state is evidence. */
+  private def cleanProducersAfterRun(suites: List[TestSuite], results: List[TestResult]): Unit = {
+    if (!config.cleanTmp || config.keepTmp) return
+    val byName = results.map(r => r.testName -> r).toMap
+    def ok(r: TestResult) = r.passed && r.successState == SuccessState.OK
+    suites.foreach { suite =>
+      val suitePath = config.getSuitePath(suite.fullClassName)
+      def refers(dep: String, name: String) = dep == name || dep.endsWith("/" + name)
+      suite.testCases.filter(tc => hasDependents(tc.name, suite)).foreach { producer =>
+        byName.get(s"$suitePath/${producer.name}").filter(ok).foreach { _ =>
+          // Every case that depends on it, directly or through other cases and
+          // the live resources built from them.
+          def directDependents(name: String): List[TestCase] = {
+            val res = suite.liveResources.filter(_.deps.exists {
+              case TestDep(ref) => refers(ref.name, name)
+              case _            => false
+            }).map(_.name).toSet
+            suite.testCases.filter { tc =>
+              tc.dependencies.exists(refers(_, name)) ||
+                liveResources.transitiveResourceClosure(tc.dependencies).exists(n =>
+                  res.exists(r => n == r || n.endsWith("/" + r) || r.endsWith("/" + n)))
+            }
+          }
+          val seen = scala.collection.mutable.LinkedHashSet[String]()
+          var frontier = List(producer.name)
+          while (frontier.nonEmpty) {
+            val next = frontier.flatMap(directDependents).map(_.name).filterNot(seen.contains)
+            seen ++= next
+            frontier = next.distinct
+          }
+          val allOk = seen.forall(d => byName.get(s"$suitePath/$d").forall(ok))
+          if (allOk) {
+            val base = config.outputDir / ".out" / os.RelPath(suitePath)
+            removeQuietly(base / s"${producer.name}.tmp")
+            removeQuietly(base / s"${producer.name}.bin")
+            removeQuietly(base / s"${producer.name}.log")
+          }
+        }
+      }
+    }
   }
 
   private def withCache(testCase: TestCase, suiteName: String, valueNeeded: Boolean = false)(run: () => TestResult): TestResult = {
@@ -874,6 +936,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
     
     // Write case reports for review functionality
     writeCaseReports(finalResults)
+
+    cleanProducersAfterRun(suites, finalResults)
 
     // Recalculate counts after potential review updates
     val finalPassedCount = finalResults.count(_.passed)
