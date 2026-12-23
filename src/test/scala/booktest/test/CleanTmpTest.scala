@@ -116,6 +116,8 @@ class CleanTmpTest extends TestSuite {
     check(t, "the failing consumer keeps its log", has("badConsumer.log"))
     check(t, "the failing consumer's producer keeps its .tmp", has("badProducer.tmp"))
     check(t, "the failing consumer's producer keeps its .bin", has("badProducer.bin"))
+    check(t, "the failing consumer's producer keeps its log", has("badProducer.log"))
+    check(t, "the passing producer's log is gone", !has("producer.log"))
   }
 
   def testALaterRunReRunsARemovedProducer(t: TestCaseRun): Unit = {
