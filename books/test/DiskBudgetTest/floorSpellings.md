@@ -15,3 +15,4 @@
 [OK] '-1G' is rejected
 [OK] '120%' is rejected
 [OK] '5X' is rejected
+[OK] '99999999999T' is rejected
