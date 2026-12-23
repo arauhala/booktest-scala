@@ -1129,10 +1129,15 @@ class TestCaseRun(
 
   private def addWarning(w: Warning): Unit = _warnings.synchronized(_warnings += w)
 
+  // Text that goes into the book must stay on one line: a newline in a message,
+  // label or unit would add book lines only when the warning fires, and the
+  // varying line count would itself be a DIFF.
+  private def oneLine(s: String): String = s.replaceAll("[\\r\\n]+", " ")
+
   /** Raise a free-form warning. Writes nothing into the book: it goes to the
     * console, the case's report and the run's warnings report. */
-  def wln(message: String): TestCaseRun = {
-    addWarning(Warning(message))
+  def warn(message: String): TestCaseRun = {
+    addWarning(Warning(oneLine(message), kind = "note"))
     this
   }
 
@@ -1141,28 +1146,36 @@ class TestCaseRun(
   def warnln(condition: Boolean, message: String): TestCaseRun = {
     if (condition) iln("ok")
     else {
-      addWarning(Warning(message))
-      iln(s"WARNING: $message")
+      val m = oneLine(message)
+      addWarning(Warning(m, kind = "check"))
+      iln(s"WARNING: $m")
     }
   }
 
   /** Write `label: value unit` as an info line and warn if the value is over
-    * `max`. For latencies, durations, memory: lower is better. */
+    * `max`, or not a number. For latencies, durations, memory: lower is better.
+    * The unit gets a separating space unless it is empty, starts with one or is "%". */
   def warnOver(label: String, value: Double, max: Double, unit: String = ""): TestCaseRun =
     warnThreshold(label, value, max, unit, crossed = value > max, "over")
 
   /** Write `label: value unit` as an info line and warn if the value is under
-    * `min`. For throughput, hit rates, accuracy: higher is better. */
+    * `min`, or not a number (a 0/0 throughput must not pass silently). For
+    * throughput, hit rates, accuracy: higher is better. */
   def warnUnder(label: String, value: Double, min: Double, unit: String = ""): TestCaseRun =
     warnThreshold(label, value, min, unit, crossed = value < min, "under")
 
-  private def warnThreshold(label: String, value: Double, threshold: Double, unit: String,
+  private def warnThreshold(rawLabel: String, value: Double, threshold: Double, rawUnit: String,
                             crossed: Boolean, side: String): TestCaseRun = {
     import WarningsReport.fmt
+    val label = oneLine(rawLabel).trim
+    val u = oneLine(rawUnit).stripTrailing
+    val unit = if (u.isEmpty || u.head.isWhitespace || u == "%") u else " " + u
     val line = s"$label: ${fmt(value)}$unit"
-    if (crossed) {
-      val message = s"$label ${fmt(value)}$unit is $side the threshold ${fmt(threshold)}$unit"
-      addWarning(Warning(message, Some(label), Some(value), Some(threshold)))
+    if (crossed || value.isNaN) {
+      val message =
+        if (value.isNaN) s"$label is not a number (threshold: $side ${fmt(threshold)}$unit)"
+        else s"$label ${fmt(value)}$unit is $side the threshold ${fmt(threshold)}$unit"
+      addWarning(Warning(message, Some(label), Some(value), Some(threshold), Some(unit.trim).filter(_.nonEmpty), side))
       iln(s"$line (WARNING: $side ${fmt(threshold)}$unit)")
     } else iln(line)
   }

@@ -2,7 +2,7 @@
 
 The fast run is accepted; the slow run fires every warning. Every case is
 still OK: a threshold helper writes the same number of lines either way,
-and `wln` writes nothing into the book.
+and `warn` writes nothing into the book.
 
 
 | case       | state | warnings | 
@@ -15,4 +15,4 @@ and `wln` writes nothing into the book.
 [OK] the run succeeded
 [OK] every case is OK
 [OK] the quiet case has no warnings
-[OK] wln wrote nothing into the book
+[OK] warn wrote nothing into the book

@@ -13,15 +13,21 @@ stable while making the number impossible to miss:
   write `label: value unit` as an info line, and warn when the threshold is
   crossed (the line then ends in `(WARNING: over 250 ms)`).
 - `t.warnln(condition, message)`: like `assertln`, but warns instead of failing.
-- `t.wln(message)`: a free-form warning; writes nothing into the book.
+- `t.warn(message)`: a free-form warning; writes nothing into the book.
 
-None of these changes the number of lines in the book, so a warning never turns
-into a DIFF. The console counts warnings after each verdict (`ok 120 ms,
+None of these changes the number of lines in the book (newlines in warning text
+become spaces), so a warning never turns into a DIFF. A value that is not a
+number always warns. The console counts warnings after each verdict (`ok 120 ms,
 2 warnings`) and lists them after the summary. Every run rewrites
 `books/.out/warnings.md` and `warnings.json` (empty when there were none) with
 each warning's case, message, value and threshold, and the run's time, thread
-count and JVM, for a person or an agent to follow up. `TestResult.warnings` and
-`RunResult.warnings` carry them in code.
+count and JVM, for a person or an agent to follow up. Cases skipped by the
+result cache or `-c` keep their previous warnings in the report, marked as not
+re-checked. `TestResult.warnings` and `RunResult.warnings` carry them in code.
+
+A result-cache hit is now named by suite path like every executed case
+(`booktest/test/Suite/case`, not `booktest.test.Suite/case`) in results and
+case reports.
 
 ### Output that disappears at the end of a section or of the book is a DIFF
 

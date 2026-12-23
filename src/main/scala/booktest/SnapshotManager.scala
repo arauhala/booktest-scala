@@ -40,7 +40,8 @@ case class TestResult(
   returnValue: Option[Any] = None,
   durationMs: Long = 0,
   testRun: Option[TestCaseRun] = None,
-  warnings: Seq[Warning] = Nil  // raised by the case; never affect the verdict
+  warnings: Seq[Warning] = Nil,  // raised by the case; never affect the verdict
+  skipped: Boolean = false       // not run: a result-cache hit or a -c skip
 )
 
 object SnapshotManager {
