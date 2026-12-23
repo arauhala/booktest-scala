@@ -355,18 +355,58 @@ class TestRunner(config: RunConfig = RunConfig()) {
     * unknown, so the `.tmp` is kept. Before this, every case's `.tmp` (whole
     * databases, for some suites) stayed to the end of the run and could fill the disk. */
   private def dropLeafTmp(testCase: TestCase, suiteName: String, suite: TestSuite)(result: TestResult): TestResult = {
-    if (!config.keepTmp && suite != null && result.passed &&
-        result.successState == SuccessState.OK && !hasDependents(testCase.name, suite)) {
-      val tmp = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName)) / s"${testCase.name}.tmp"
-      // Cleanup is housekeeping: a failure (a lingering writer, an open engine)
-      // keeps the .tmp, never changes the verdict, never aborts the run.
-      try { if (os.exists(tmp)) os.remove.all(tmp) }
-      catch {
-        case NonFatal(e) =>
-          config.output.println(s"warning: could not remove $tmp, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
-      }
+    if (!config.keepTmp && suite != null && result.passed && result.successState == SuccessState.OK) {
+      val base = config.outputDir / ".out" / os.RelPath(config.getSuitePath(suiteName))
+      if (!hasDependents(testCase.name, suite)) removeQuietly(base / s"${testCase.name}.tmp")
+      // --clean-tmp: a passing case's log has nothing to diagnose.
+      if (config.cleanTmp) removeQuietly(base / s"${testCase.name}.log")
     }
     result
+  }
+
+  /** Cleanup is housekeeping: a failure (a lingering writer, an open engine)
+    * keeps the file, never changes a verdict, never aborts the run. */
+  private def removeQuietly(p: os.Path): Unit =
+    try { if (os.exists(p)) os.remove.all(p) }
+    catch {
+      case NonFatal(e) =>
+        config.output.println(s"warning: could not remove $p, kept: ${e.getClass.getSimpleName}: ${e.getMessage}")
+    }
+
+  /** --clean-tmp, at the end of the run (every live resource is closed by then,
+    * so none still reads its input's files): remove the `.tmp` and `.bin` of each
+    * producer that has a result in this run, passed, and whose dependents in this
+    * run all passed. A later run that needs its value finds no `.bin` and re-runs
+    * it. A producer with a failing or differing dependent keeps everything: its
+    * state is evidence. */
+  private def cleanProducersAfterRun(suites: List[TestSuite], results: List[TestResult]): Unit = {
+    if (!config.cleanTmp || config.keepTmp) return
+    val byName = results.map(r => r.testName -> r).toMap
+    def ok(r: TestResult) = r.passed && r.successState == SuccessState.OK
+    suites.foreach { suite =>
+      val suitePath = config.getSuitePath(suite.fullClassName)
+      def refers(dep: String, name: String) = dep == name || dep.endsWith("/" + name)
+      suite.testCases.filter(tc => hasDependents(tc.name, suite)).foreach { producer =>
+        byName.get(s"$suitePath/${producer.name}").filter(ok).foreach { _ =>
+          // Resources built from this producer, and the cases that use them.
+          val resources = suite.liveResources.filter(_.deps.exists {
+            case TestDep(ref) => refers(ref.name, producer.name)
+            case _            => false
+          }).map(_.name).toSet
+          val dependents = suite.testCases.filter { tc =>
+            tc.dependencies.exists(refers(_, producer.name)) ||
+              liveResources.transitiveResourceClosure(tc.dependencies).exists(n =>
+                resources.exists(r => n == r || n.endsWith("/" + r) || r.endsWith("/" + n)))
+          }
+          val allOk = dependents.forall(d => byName.get(s"$suitePath/${d.name}").forall(ok))
+          if (allOk) {
+            val base = config.outputDir / ".out" / os.RelPath(suitePath)
+            removeQuietly(base / s"${producer.name}.tmp")
+            removeQuietly(base / s"${producer.name}.bin")
+          }
+        }
+      }
+    }
   }
 
   private def withCache(testCase: TestCase, suiteName: String, valueNeeded: Boolean = false)(run: () => TestResult): TestResult = {
@@ -878,6 +918,8 @@ class TestRunner(config: RunConfig = RunConfig()) {
     
     // Write case reports for review functionality
     writeCaseReports(finalResults)
+
+    cleanProducersAfterRun(suites, finalResults)
 
     // Recalculate counts after potential review updates
     val finalPassedCount = finalResults.count(_.passed)

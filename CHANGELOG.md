@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### `--clean-tmp`: free disk on small machines
+
+0.4.16 removes a passing case's `.tmp` when nothing depends on it. A machine
+with a small disk needs more: with `--clean-tmp` (or `BOOKTEST_CLEAN_TMP=1`),
+a passing case also drops its `.log` when it finishes, and at the end of the run
+each producer that passed, and whose dependents all passed, drops its `.tmp` and
+its stored value (`.bin`). A later run that needs that value re-runs the
+producer. Anything that failed or differed keeps its files, and so does the
+producer of a failing case: they are the evidence. It runs at the end of the
+run, after every live resource is closed, so no resource loses its files while
+it is open. `--keep-tmp` wins over it. Off by default.
+
 ### A consumer of a cached producer gets the producer's value
 
 Under the result cache (`-C`), on a fresh checkout (a CI runner, where `.out` is
