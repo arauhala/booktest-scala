@@ -25,9 +25,10 @@ count and JVM, for a person or an agent to follow up. Cases skipped by the
 result cache or `-c` keep their previous warnings in the report, marked as not
 re-checked. `TestResult.warnings` and `RunResult.warnings` carry them in code.
 
-A result-cache hit is now named by suite path like every executed case
-(`booktest/test/Suite/case`, not `booktest.test.Suite/case`) in results and
-case reports.
+Behaviour change: a cache hit's result is now named by path, like an executed
+case (`booktest/test/Suite/case`, not `booktest.test.Suite/case`), in
+`TestResult.testName`, the summary and the case reports. Scripts that parse
+result names see one form for every case.
 
 ### Output that disappears at the end of a section or of the book is a DIFF
 

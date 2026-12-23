@@ -43,7 +43,7 @@ object WarningsReport {
   private def num(d: Double): ujson.Value = if (d.isNaN || d.isInfinite) ujson.Str(d.toString) else ujson.Num(d)
   private def unnum(v: ujson.Value): Option[Double] = v match {
     case ujson.Num(d) => Some(d)
-    case ujson.Str(s) => s.toDoubleOption
+    case ujson.Str(s) => scala.util.Try(s.toDouble).toOption
     case _            => None
   }
 
