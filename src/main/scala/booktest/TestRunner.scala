@@ -321,7 +321,12 @@ class TestRunner(config: RunConfig = RunConfig()) {
    * refuses and says how to produce the entry (--require-cache).
    */
   def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite = null): TestResult =
-    withCache(testCase, suiteName)(() => dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite)))
+    runTestCase(testCase, suiteName, suite, valueNeeded = false)
+
+  /** @param valueNeeded a consumer is waiting for this case's return value: a
+    *                    cache hit cannot supply it when its `.bin` is missing. */
+  private def runTestCase(testCase: TestCase, suiteName: String, suite: TestSuite, valueNeeded: Boolean): TestResult =
+    withCache(testCase, suiteName, valueNeeded)(() => dropLeafTmp(testCase, suiteName, suite)(runTestCaseUncached(testCase, suiteName, suite)))
 
   /** Whether anything can read `name`'s `.tmp` after it finishes: a case of the
     * suite that declares it as a dependency, or a live resource built from its
@@ -360,7 +365,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     result
   }
 
-  private def withCache(testCase: TestCase, suiteName: String)(run: () => TestResult): TestResult = {
+  private def withCache(testCase: TestCase, suiteName: String, valueNeeded: Boolean = false)(run: () => TestResult): TestResult = {
     if (!config.useCache && !config.requireCache && !config.verifyCache)
       return run()
 
@@ -371,6 +376,13 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // edit to one test file invalidates that suite rather than the module.
     val snapDigest = fingerprint.caseDigest(suiteName, testCase.name, snapshotDir)
 
+    // A cache hit runs nothing, so it returns no value. When a consumer needs
+    // this case's value and its `.bin` is not on disk (a fresh checkout: `.out`
+    // is not committed), honouring the hit would leave the consumer without
+    // its input; the case must run for real. Only then: a producer whose
+    // consumers are cache hits too stays skipped.
+    val binMissing = valueNeeded &&
+      !os.exists(config.outputDir / ".out" / suitePathSegments / s"${testCase.name}.bin")
     val claimed = cacheManifest.matches(fullName, snapDigest)
 
     if (config.verifyCache) {
@@ -403,7 +415,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
       return real
     }
 
-    if (claimed) {
+    if (claimed && !binMissing) {
       // Proven unnecessary: this exact input hash already passed.
       if (config.verbose) config.output.println(s"$fullName CACHED")
       // Named like every executed case (suite PATH, not class name), so reports
@@ -1852,7 +1864,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
             if (config.verbose) {
               out.println(s"    Auto-running missing dependency '$depName'...")
             }
-            val depResult = runTestCase(depTC, suiteName, suite)
+            val depResult = runTestCase(depTC, suiteName, suite, valueNeeded = true)
             if (depResult.passed || depResult.successState == SuccessState.DIFF) {
               // Dependency ran - try loading its cached value
               loadDependencyValue(depName, suitePath, testRun).getOrElse {
