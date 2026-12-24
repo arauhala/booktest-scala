@@ -54,23 +54,33 @@ class CachedProducerTest extends TestSuite {
   /** Accept, record both cases in the manifest, then make the consumer's entry
     * miss (its key changed) and drop `.out` (a fresh checkout). */
   private def freshCheckoutWithStaleConsumer(dir: os.Path): Unit = {
+    staleConsumer(dir)
+    os.remove.all(dir / ".out")
+  }
+
+  /** Accept, record both cases in the manifest, then make the consumer's entry
+    * miss by rewriting its hash. `.out` is left as the last run left it, so the
+    * producer's `.bin` is on disk, as on a developer machine or a reused box. */
+  private def staleConsumer(dir: os.Path): Unit = {
     new TestRunner(cfg(dir).copy(updateSnapshots = true)).runMultipleSuites(List(new CachedProducerCases()))
     val r = new TestRunner(cfg(dir).copy(useCache = true)).runMultipleSuites(List(new CachedProducerCases()))
     require(r.success, "premise: the cached run passed")
     val manifest = dir / Fingerprint.ManifestName
-    os.write.over(manifest, os.read.lines(manifest).filterNot(_.contains("/consumer ")).mkString("\n") + "\n")
-    os.remove.all(dir / ".out")
+    os.write.over(manifest, os.read.lines(manifest).map { l =>
+      if (l.contains("/consumer ")) l.replaceAll(" [0-9a-f]+$", " deadbeef") else l
+    }.mkString("\n") + "\n")
   }
 
-  private def runIt(t: TestCaseRun, name: String, threads: Int): Unit = {
+  private def runIt(t: TestCaseRun, name: String, threads: Int, keepOut: Boolean = false): Unit = {
     val dir = t.tmpDir(name)
-    freshCheckoutWithStaleConsumer(dir)
+    if (keepOut) staleConsumer(dir) else freshCheckoutWithStaleConsumer(dir)
     val r = new TestRunner(cfg(dir, threads).copy(useCache = true)).runMultipleSuites(List(new CachedProducerCases()))
     r.results.sortBy(_.testName).foreach { x =>
       t.tln(s"${x.testName.split("/").last}: ${x.successState}")
     }
     val consumer = r.results.find(_.testName.endsWith("/consumer"))
     val out = dir / ".out" / "booktest" / "test" / "CachedProducerCases" / "consumer.md"
+    check(t, "premise: the consumer's entry missed, so it ran", consumer.exists(!_.skipped))
     check(t, "the consumer passes", consumer.exists(_.successState == SuccessState.OK))
     check(t, "the consumer got the producer's value", os.exists(out) && os.read(out).contains("got: the value"))
   }
@@ -83,6 +93,19 @@ class CachedProducerTest extends TestSuite {
   def testConsumerOfACachedProducerParallel(t: TestCaseRun): Unit = {
     t.h1("-C -p2: the same")
     runIt(t, "par", threads = 2)
+  }
+
+  def testConsumerOfACachedProducerWithOut(t: TestCaseRun): Unit = {
+    t.h1("-C, .out kept from the last run: the consumer runs, the producer is a cache hit")
+    t.tln("The producer's .bin is on disk, but it is scheduled in this run, so the")
+    t.tln("consumer does not read it: the value must come from this run.")
+    t.tln()
+    runIt(t, "seq-out", threads = 1, keepOut = true)
+  }
+
+  def testConsumerOfACachedProducerWithOutParallel(t: TestCaseRun): Unit = {
+    t.h1("-C -p4, .out kept from the last run: the same")
+    runIt(t, "par-out", threads = 4, keepOut = true)
   }
 
   def testTwoConsumersRunTheProducerOnce(t: TestCaseRun): Unit = {
