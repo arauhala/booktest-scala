@@ -1,17 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### A consumer of a cached producer gets its value when `.out` is kept
-
-0.4.17 fixed this on a fresh checkout, where the producer's `.bin` is missing.
-With `.out` kept from an earlier run (a developer machine, a reused box), the
-producer's cache hit was still honoured, and the consumer, which never reads
-the `.bin` of a case scheduled in this run, failed with "auto-run but produced
-no cached value". Now a producer whose value a consumer needs always runs for
-real. A producer nobody needs a value from stays a cache hit.
-
-## 0.4.17 (2026-12-23)
+## 0.4.17 (2026-12-24)
 
 ### `--clean-tmp`: free disk on small machines
 
@@ -28,12 +17,14 @@ it is open. `--keep-tmp` wins over it. Off by default.
 
 ### A consumer of a cached producer gets the producer's value
 
-Under the result cache (`-C`), on a fresh checkout (a CI runner, where `.out` is
-not committed), a consumer whose cache entry missed while its producer's entry
-hit failed with "auto-run but produced no cached value": a cache hit runs
-nothing, so it returned no value, and the producer's `.bin` was not on disk.
-Now a producer whose value a consumer needs, and whose `.bin` is missing, runs
-for real. A producer nobody needs a value from stays a cache hit.
+Under the result cache (`-C`), a consumer whose cache entry missed while its
+producer's entry hit failed with "auto-run but produced no cached value": a
+cache hit runs nothing, so it returned no value. On a fresh checkout (a CI
+runner, where `.out` is not committed) the producer's `.bin` was not on disk;
+with `.out` kept from an earlier run it was, but the consumer never reads the
+`.bin` of a case scheduled in this run, since it may come from different
+inputs. Now a producer whose value a consumer needs always runs for real. A
+producer nobody needs a value from stays a cache hit.
 
 ### `--min-free`: do not start a case on a nearly full disk
 
