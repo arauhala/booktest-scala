@@ -483,13 +483,13 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // edit to one test file invalidates that suite rather than the module.
     val snapDigest = fingerprint.caseDigest(suiteName, testCase.name, snapshotDir)
 
-    // A cache hit runs nothing, so it returns no value. When a consumer needs
-    // this case's value and its `.bin` is not on disk (a fresh checkout: `.out`
-    // is not committed), honouring the hit would leave the consumer without
-    // its input; the case must run for real. Only then: a producer whose
-    // consumers are cache hits too stays skipped.
-    val binMissing = valueNeeded &&
-      !os.exists(config.outputDir / ".out" / suitePathSegments / s"${testCase.name}.bin")
+    // A cache hit runs nothing, so it returns no value. `valueNeeded` means a
+    // consumer is auto-running this case because its value is not in memory;
+    // honouring the hit would leave the consumer without its input, so the case
+    // must run for real. That holds even when its `.bin` is on disk (a kept
+    // `.out`): a case scheduled in this run is never read from disk, because
+    // its `.bin` may be from different inputs. A producer whose consumers are
+    // cache hits too is never asked for its value and stays skipped.
     val claimed = cacheManifest.matches(fullName, snapDigest)
 
     if (config.verifyCache) {
@@ -524,7 +524,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
       return real
     }
 
-    if (claimed && !binMissing) {
+    if (claimed && !valueNeeded) {
       // Proven unnecessary: this exact input hash already passed.
       if (config.verbose) config.output.println(s"$fullName CACHED")
       releaseUnstarted(testCase, suiteName)
@@ -535,11 +535,11 @@ class TestRunner(config: RunConfig = RunConfig()) {
                         output = "", diff = None, durationMs = 0, skipped = true)
     }
 
-    // --require-cache refuses a MISS. A valid entry whose value is needed but not
-    // on disk is not a miss: the entry hit, so the case may run to supply the
+    // --require-cache refuses a MISS. A valid entry whose value is needed is
+    // not a miss: the entry hit, so the case may run to supply the
     // value. (Under --require-cache a consumer that misses is refused before it
     // resolves anything, so today this is not reached; it stays correct if it is.)
-    if (config.requireCache && !(claimed && binMissing)) {
+    if (config.requireCache && !(claimed && valueNeeded)) {
       releaseUnstarted(testCase, suiteName)
       return TestResult(testName = fullName, passed = false, successState = SuccessState.FAIL,
                         output = "",

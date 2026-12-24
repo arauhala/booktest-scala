@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### A consumer of a cached producer gets its value when `.out` is kept
+
+0.4.17 fixed this on a fresh checkout, where the producer's `.bin` is missing.
+With `.out` kept from an earlier run (a developer machine, a reused box), the
+producer's cache hit was still honoured, and the consumer, which never reads
+the `.bin` of a case scheduled in this run, failed with "auto-run but produced
+no cached value". Now a producer whose value a consumer needs always runs for
+real. A producer nobody needs a value from stays a cache hit.
+
 ## 0.4.17 (2026-12-23)
 
 ### `--clean-tmp`: free disk on small machines
