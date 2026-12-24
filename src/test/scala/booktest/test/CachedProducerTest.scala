@@ -77,6 +77,7 @@ class CachedProducerTest extends TestSuite {
     val r = new TestRunner(cfg(dir, threads).copy(useCache = true)).runMultipleSuites(List(new CachedProducerCases()))
     r.results.sortBy(_.testName).foreach { x =>
       t.tln(s"${x.testName.split("/").last}: ${x.successState}")
+      if (x.successState != SuccessState.OK) x.diff.foreach(d => t.iln(s"  ${d.linesIterator.take(3).mkString(" / ")}"))
     }
     val consumer = r.results.find(_.testName.endsWith("/consumer"))
     val out = dir / ".out" / "booktest" / "test" / "CachedProducerCases" / "consumer.md"
