@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Several case paths of one suite run each case once
+
+Given two case paths of one suite (`booktest Suite/a Suite/b`), booktest ran the
+LAST case twice and the first never: each case path set one global name filter,
+the last overwrote the others, and the suite was listed once per path. Both runs
+reported ok, so a selected case silently did not run. Case paths now select per
+suite, and a suite named by several arguments runs once. A case path together
+with its whole suite runs the whole suite. One case path alone behaves as before.
+
 ## 0.4.17 (2026-12-24)
 
 ### `--clean-tmp`: free disk on small machines
