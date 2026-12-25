@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.18 (2026-12-25)
 
 ### Several case paths of one suite run each case once
 
