@@ -25,7 +25,8 @@ class CaseSelectionTest extends TestSuite {
   private def run(t: TestCaseRun, name: String, paths: String*): Unit = {
     val dir = t.tmpDir(name)
     CaseSelectCases.reset()
-    BooktestMain.main(Array("-s", "--output-dir", dir.toString, "--snapshot-dir", dir.toString,
+    val rel = dir.relativeTo(os.pwd).toString // main takes paths relative to the working directory
+    BooktestMain.main(Array("-s", "--output-dir", rel, "--snapshot-dir", rel,
       "--root", "booktest.test") ++ paths)
     t.tln(s"arguments: ${paths.mkString(" ")}")
     t.ttable(Seq("case", "runs"), Seq("first", "second", "third").map(c => Seq[Any](c, CaseSelectCases.count(c))))
