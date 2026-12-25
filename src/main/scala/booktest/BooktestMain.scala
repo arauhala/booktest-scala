@@ -207,8 +207,12 @@ object BooktestMain {
       ResourceManager.default.setCapacityOverride(name, value)
     }
 
+    // Case paths selected per suite (`Suite/case`), and suites asked for whole. See RunConfig.caseSelection.
+    val caseSelection = scala.collection.mutable.LinkedHashMap[String, scala.collection.mutable.LinkedHashSet[String]]()
+    val wholeSuites = scala.collection.mutable.Set[String]()
+
     // Resolve test suites - paths are relative to root namespace
-    val suites: List[TestSuite] = if (testClasses.isEmpty) {
+    val resolvedSuites: List[TestSuite] = if (testClasses.isEmpty) {
       // No args: run default with exclude patterns applied
       booktestConfig.defaultTests match {
         case Some(defaultPath) =>
@@ -262,6 +266,7 @@ object BooktestMain {
 
         val resolved = resolveArg(arg)
         if (resolved.nonEmpty) {
+          resolved.foreach(s => wholeSuites += s.fullClassName)
           resolved
         } else if (arg.contains('.')) {
           // Try SuiteName.testCase pattern: strip last component and use as test filter
@@ -272,6 +277,9 @@ object BooktestMain {
           if (suiteResolved.nonEmpty) {
             testFilter = Some(testPart)
             exactFilter = true
+            suiteResolved.foreach { s =>
+              caseSelection.getOrElseUpdate(s.fullClassName, scala.collection.mutable.LinkedHashSet[String]()) += testPart
+            }
             suiteResolved
           } else {
             Nil
@@ -282,6 +290,25 @@ object BooktestMain {
       }.toList
     }
     
+    // A suite named by several arguments (two case paths of one suite, or a case path and the suite) runs ONCE.
+    val suites: List[TestSuite] = {
+      val seen = scala.collection.mutable.Set[String]()
+      resolvedSuites.filter(s => seen.add(s.fullClassName))
+    }
+    // Case paths select per suite. A suite also asked for whole runs whole.
+    val selection: Map[String, Set[String]] =
+      caseSelection.collect { case (k, v) if !wholeSuites(k) => k -> v.toSet }.toMap
+    if (selection.nonEmpty) {
+      // One case path alone keeps the old single exact filter (listing and review read it); anything more is
+      // carried by the per-suite selection, and the single filter would wrongly apply one case name everywhere.
+      val single = selection.size == 1 && selection.head._2.size == 1 && wholeSuites.isEmpty
+      if (!single) { testFilter = config.testFilter; exactFilter = config.exactFilter }
+      config = config.copy(caseSelection = selection)
+    } else if (caseSelection.nonEmpty) {
+      // every case path's suite was also asked for whole: no case filter from paths
+      testFilter = config.testFilter; exactFilter = config.exactFilter
+    }
+
     // Update config if testFilter was set during SuiteName/testCase resolution
     if (testFilter != config.testFilter) {
       config = config.copy(testFilter = testFilter, exactFilter = exactFilter)

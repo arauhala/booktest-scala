@@ -26,6 +26,10 @@ case class RunConfig(
   threads: Int = 1,  // -p N: number of threads for parallel execution
   output: java.io.PrintStream = System.out,  // Output stream (redirect for meta tests)
   exactFilter: Boolean = false,  // true when filter comes from path resolution (SuiteName/testCase)
+  // Case paths (`Suite/case`, `Suite.case`) selected per suite, by the suite's full class name. A suite listed here
+  // runs exactly these cases; a suite not listed falls back to `testFilter`. Several case paths of ONE suite used to
+  // share the single `testFilter`, so the last one overwrote the others and the suite ran once per path.
+  caseSelection: Map[String, Set[String]] = Map.empty,
   booktestConfig: BooktestConfig = BooktestConfig.empty,  // test-root and groups config
   invalidateLiveOnFail: Boolean = false,  // --invalidate-live-on-fail
   // Content-addressed result cache (see Fingerprint). An entry records that a case
@@ -222,7 +226,13 @@ class TestRunner(config: RunConfig = RunConfig()) {
     * Honors `config.exactFilter`: exact equality when set (path-resolved
     * `SuiteName/testCase` selection), substring match otherwise (the
     * grep-style `-t` flag). With no filter, every test name is selected. */
-  private def matchedFilterNames(testCases: List[TestCase]): Set[String] =
+  private def matchedFilterNames(testCases: List[TestCase], suiteClass: String): Set[String] =
+    config.caseSelection.get(suiteClass) match {
+      case Some(names) => testCases.filter(tc => names(tc.name)).map(_.name).toSet
+      case None => matchedByTestFilter(testCases)
+    }
+
+  private def matchedByTestFilter(testCases: List[TestCase]): Set[String] =
     config.testFilter match {
       case Some(pattern) =>
         if (config.exactFilter) testCases.filter(_.name == pattern).map(_.name).toSet
@@ -287,7 +297,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // (Issue 1 Fix B) reflects exactly what's about to run.
     suite.liveResources.foreach(liveResources.register)
     val suitePath = config.getSuitePath(suite.fullClassName)
-    val matched = matchedFilterNames(suite.testCases)
+    val matched = matchedFilterNames(suite.testCases, suite.fullClassName)
     val expanded = expandSelectionWithMissingDeps(suite.testCases, suitePath, matched)
     scheduledInThisRun = expanded.map(tc => s"$suitePath/${tc.name}").toSet
     runSuiteWithFilter(suite, Set.empty)
@@ -864,7 +874,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
       val fullClassName = suite.fullClassName
       val suitePath = config.getSuitePath(fullClassName)
       val testCases = suite.testCases
-      val matched = matchedFilterNames(testCases)
+      val matched = matchedFilterNames(testCases, fullClassName)
       val expanded = expandSelectionWithMissingDeps(testCases, suitePath, matched)
       expanded.map(tc => s"$suitePath/${tc.name}")
     }
@@ -903,7 +913,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     suites.foreach { suite =>
       val suitePath = config.getSuitePath(suite.fullClassName)
       val testCases = suite.testCases
-      val matched = matchedFilterNames(testCases)
+      val matched = matchedFilterNames(testCases, suite.fullClassName)
       val expanded = expandSelectionWithMissingDeps(testCases, suitePath, matched)
       val selected = if (config.continueMode)
         expanded.filter(tc => todoSet.contains(s"$suitePath/${tc.name}"))
@@ -1103,7 +1113,7 @@ class TestRunner(config: RunConfig = RunConfig()) {
     // `resolveDependencyValue` at runtime instead of being re-executed;
     // -r / --refresh-deps overrides that and forces every dep to re-run.
     val filteredTests = expandSelectionWithMissingDeps(
-      testCases, suitePath, matchedFilterNames(testCases))
+      testCases, suitePath, matchedFilterNames(testCases, fullClassName))
 
     // Step 2: Apply continue mode filter (if enabled)
     val testsToRun = if (config.continueMode) {
